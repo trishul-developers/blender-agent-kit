@@ -4,6 +4,8 @@
 
 Blender Agent Kit is a headless-first Blender 5.2+ toolkit for AI agents that need to **create, modify, validate, render, and export 3D assets** through deterministic, automatable workflows.
 
+> **Need a custom headless Blender-to-Unity asset pipeline or automated 3D QA setup?** I offer fixed-scope engineering sprints and 48-hour fixes: [trishul-dev.com/hire](https://www.trishul-dev.com/hire)
+
 Instead of treating Blender as a manual GUI-only tool, the kit gives an agent a structured production path:
 
 ```text
@@ -679,6 +681,14 @@ A downstream project may use a separate scratch-Unity verifier against bundle ev
 - [Asset QA](skills/core/blender-asset-qa/SKILL.md)
 - [Semantic bundle export](skills/core/blender-bundle/SKILL.md)
 - [Tactical vehicle profile](plugins/profiles/blender-profile-tactical-vehicle/SKILL.md)
+
+## Commercial Support & Custom Work
+
+- **Headless Blender-to-Unity pipelines:** Custom static hierarchy exports, URP/HDRP texture packing, `BlenderAssetPostprocessor` integration, and semantic bundle schemas tailored to your engine.
+- **Automated 3D QA & review gates:** Project-specific profiles, deterministic geometry/UV/LOD/collision validation checks, and CI-ready review renders and contact sheets.
+- **Agent-driven asset workflows:** Custom Blender/Python skills, batch caching, and telemetry integrations for reproducible AI-assisted 3D production.
+
+For fixed-scope engineering sprints or 48-hour fixes, visit [trishul-dev.com/hire](https://www.trishul-dev.com/hire) or email [sumitdhaka@trishul-dev.com](mailto:sumitdhaka@trishul-dev.com).
 
 ## License
 
