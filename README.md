@@ -688,7 +688,7 @@ A downstream project may use a separate scratch-Unity verifier against bundle ev
 - **Automated 3D QA & review gates:** Project-specific profiles, deterministic geometry/UV/LOD/collision validation checks, and CI-ready review renders and contact sheets.
 - **Agent-driven asset workflows:** Custom Blender/Python skills, batch caching, and telemetry integrations for reproducible AI-assisted 3D production.
 
-For fixed-scope engineering sprints or 48-hour fixes, visit [trishul-dev.com/hire](https://www.trishul-dev.com/hire) or email [sumitdhaka@trishul-dev.com](mailto:sumitdhaka@trishul-dev.com).
+For fixed-scope engineering sprints or 48-hour fixes, visit [trishul-dev.com/hire](https://www.trishul-dev.com/hire) or email [sumit.dhaka@trishul-dev.com](mailto:sumit.dhaka@trishul-dev.com).
 
 ## License
 
