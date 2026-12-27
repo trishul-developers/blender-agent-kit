@@ -148,7 +148,10 @@
                     "front",
                     "rear",
                     "side",
-                    "top"
+                    "left",
+                    "right",
+                    "top",
+                    "bottom"
                   ]
                 }
               }
@@ -156,6 +159,54 @@
           },
           "collision_view": {
             "type": "boolean"
+          },
+          "min_radius_m": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "eye_views": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "eye_socket"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "eye_socket": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "eye_offset_m": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "minItems": 3,
+                  "maxItems": 3
+                },
+                "look_offset_m": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "minItems": 3,
+                  "maxItems": 3
+                },
+                "lens_mm": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "lod": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
           },
           "reference_fbx": {
             "type": "string"

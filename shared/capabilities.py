@@ -105,7 +105,7 @@ def build_capabilities(kit_root: Path | None = None) -> dict:
         "project_profiles": profile_rows,
         "skills": _skill_inventory(root, sorted(targets), sorted(profiles)),
         "notes": {
-            "batch": "guidance-only until a batch command is implemented",
+            "batch": "executable host-orchestrated command; Blender-backed misses run in isolated subprocesses with safe cache skips",
             "asset_creation": "agent-authored Blender/Python; no one-shot neural text-to-3D command",
         },
     }

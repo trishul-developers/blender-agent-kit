@@ -661,4 +661,10 @@ def run() -> dict:
     assert separated["bounds"]["size"] == [2.0, 2.0, 2.0], separated["bounds"]
     passed += 1
 
+    from tests.test_bpy_equipment_pipeline import run as run_equipment_tests
+
+    equip_res = run_equipment_tests()
+    assert equip_res["status"] == "ok", equip_res
+    passed += int(equip_res["tests_passed"])
+
     return {"status": "ok", "tests_passed": passed}

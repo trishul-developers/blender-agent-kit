@@ -1,6 +1,6 @@
 # Canonical Blender Agent Kit demonstrations
 
-As of the v0.2.3 release line, **`demo/` is the canonical reproducible showcase lineage**.
+As of the v0.3.0 release line, **`demo/` is the canonical reproducible showcase lineage**.
 
 These demonstrations were originally authored by an independent agent against v0.2.1. Their original reports, renders, scenes, and provenance remain preserved. Current CI does not rewrite that historical evidence: it regenerates source-bound assets in a clean temporary directory and validates the current toolkit against them.
 
@@ -47,6 +47,15 @@ build/canonical-demos/
 This keeps generated scenes, textures, renders, exports, and reports out of the source/evidence directories. Pass `--out` to use another working directory and `--blender` (or `BLENDER_EXECUTABLE`) to select Blender.
 
 The checked-in `demo/*/evidence` directories remain the original independent-trial evidence. A new reproduction must be evaluated from its own output directory; do not overwrite historical reports and then present them as original evidence.
+
+## Blind A/B quadcopter benchmark evidence
+
+The supplied blind two-subagent comparison is published under `demo/` for reference:
+
+- [`blind_a_b_benchmark_quadcopter_assembly_in_blender_plain_bpy_vs_blender_agent_kit.html`](blind_a_b_benchmark_quadcopter_assembly_in_blender_plain_bpy_vs_blender_agent_kit.html) — the benchmark report;
+- [`quadcopter-blind-ab-assets.zip`](quadcopter-blind-ab-assets.zip) — builders, `.blend` scenes, renders, FBX exports, and audit JSON for both arms.
+
+These are **submitted evidence**, not a `run_demo.py` reproduction path; keep the provenance caveats in the top-level README with the report. The local host tests do not rebuild the quadcopter.
 
 ## Historical `demos/` directory
 

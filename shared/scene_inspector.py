@@ -147,6 +147,53 @@ def inspect_objects(
 
     selected = list(objects) if objects is not None else list(bpy.context.scene.objects)
     selected_set = set(selected)
+    # Unhide viewport-hidden objects, ancestors, and collections temporarily so Blender
+    # evaluates accurate parented matrix_world transforms for hidden LOD collections.
+    to_unhide: list[tuple[object, bool]] = []
+    seen_unhide: set[int] = set()
+    for coll in bpy.data.collections:
+        if getattr(coll, "hide_viewport", False):
+            to_unhide.append((coll, True))
+            coll.hide_viewport = False
+    for obj in selected:
+        cur = obj
+        while cur is not None:
+            oid = id(cur)
+            if oid not in seen_unhide:
+                seen_unhide.add(oid)
+                if getattr(cur, "hide_viewport", False):
+                    to_unhide.append((cur, True))
+                    cur.hide_viewport = False
+            cur = cur.parent
+    bpy.context.view_layer.update()
+
+    try:
+        return _inspect_objects_impl(
+            selected=selected,
+            selected_set=selected_set,
+            damage_prefix=damage_prefix,
+            lod_exclude_patterns=lod_exclude_patterns,
+            lod_pattern=lod_pattern,
+            collider_patterns=collider_patterns,
+        )
+    finally:
+        for obj, prev_hidden in to_unhide:
+            obj.hide_viewport = prev_hidden
+        if to_unhide:
+            bpy.context.view_layer.update()
+
+
+def _inspect_objects_impl(
+    *,
+    selected: list,
+    selected_set: set,
+    damage_prefix: str | None = None,
+    lod_exclude_patterns: list[str] | None = None,
+    lod_pattern: str | None = None,
+    collider_patterns: str | list[str] | None = None,
+) -> dict:
+    import bmesh
+
     object_entries: list[dict] = []
     lod_acc: dict[int, dict] = defaultdict(lambda: {
         "tri_count": 0,
@@ -157,6 +204,8 @@ def inspect_objects(
         "materials": set(),
         "objects": [],
         "damage_objects": [],
+        "bounds_min": [float("inf")] * 3,
+        "bounds_max": [float("-inf")] * 3,
     })
     collider_names: list[str] = []
     bounds_min = [float("inf")] * 3
@@ -236,6 +285,9 @@ def inspect_objects(
                 lod["mesh_count"] += 1
                 lod["materials"].update(material_names)
                 lod["objects"].append(obj.name)
+                for i in range(3):
+                    lod["bounds_min"][i] = min(lod["bounds_min"][i], bmin[i])
+                    lod["bounds_max"][i] = max(lod["bounds_max"][i], bmax[i])
 
             if is_collider:
                 collider_names.append(obj.name)
@@ -263,6 +315,16 @@ def inspect_objects(
             "materials": sorted(data["materials"]),
             "objects": sorted(data["objects"]),
             "damage_objects": sorted(data["damage_objects"]),
+            "bounds": (
+                {
+                    "min": data["bounds_min"],
+                    "max": data["bounds_max"],
+                    "size": [data["bounds_max"][i] - data["bounds_min"][i] for i in range(3)],
+                    "center": [(data["bounds_max"][i] + data["bounds_min"][i]) * 0.5 for i in range(3)],
+                }
+                if data["mesh_count"] > 0
+                else None
+            ),
         }
         for index, data in sorted(lod_acc.items())
     }

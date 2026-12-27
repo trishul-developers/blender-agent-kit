@@ -1,0 +1,176 @@
+{
+  "name": "tactical-equipment",
+  "version": "0.1.0",
+  "description": "Optional reusable profile for handheld tactical equipment, optics (binoculars, scopes, rangefinders), and modular weapons. Exact asset dimensions, socket tables, and gameplay semantics remain downstream.",
+  "target_overrides": {
+    "unity": {
+      "naming": {
+        "texture_pattern": "textures/{asset_id}_{material_name}_{map}.png"
+      },
+      "textures": {
+        "fallback_constants": {
+          "detail_mask": 0.0
+        },
+        "profiles": {
+          "tactical_urp": {
+            "shader": "Universal Render Pipeline/Lit",
+            "maps": {
+              "BaseColor": {
+                "slot": "base_color",
+                "channels": ["base_color.r", "base_color.g", "base_color.b", "alpha"],
+                "srgb": true,
+                "bit_depth": 8,
+                "unity_type": "Default"
+              },
+              "Normal": {
+                "slot": "normal",
+                "channels": ["normal.r", "normal.g", "normal.b"],
+                "srgb": false,
+                "bit_depth": 16,
+                "unity_type": "NormalMap"
+              },
+              "Mask": {
+                "slot": "mask",
+                "channels": ["metallic", "ao", "detail_mask", "1-roughness"],
+                "srgb": false,
+                "bit_depth": 8,
+                "unity_type": "Default",
+                "unpremultiplied_rgba": true
+              }
+            }
+          },
+          "gltf_orm": {
+            "shader": "glTF/PbrMetallicRoughness",
+            "maps": {
+              "BaseColor": {
+                "slot": "base_color",
+                "channels": ["base_color.r", "base_color.g", "base_color.b", "alpha"],
+                "srgb": true,
+                "bit_depth": 8
+              },
+              "Normal": {
+                "slot": "normal",
+                "channels": ["normal.r", "normal.g", "normal.b"],
+                "srgb": false,
+                "bit_depth": 16,
+                "unity_type": "NormalMap"
+              },
+              "ORM": {
+                "slot": "orm",
+                "channels": ["ao", "roughness", "metallic"],
+                "srgb": false,
+                "bit_depth": 8
+              }
+            }
+          }
+        }
+      },
+      "qa": {
+        "common": {
+          "max_lod_ratio": 0.6,
+          "texel_density_px_per_m": [1024, 4096]
+        },
+        "asset_classes": {
+          "held_equipment": {
+            "reject_boundary_edges": false,
+            "require_non_overlapping_uv1": false,
+            "pivot_rule": "none",
+            "max_tris": { "lod0": 15000, "lod1": 8000, "lod2": 4000 },
+            "max_material_slots": 4,
+            "max_lod_bounds_drift_m": 0.005
+          },
+          "optical_equipment": {
+            "reject_boundary_edges": false,
+            "require_non_overlapping_uv1": false,
+            "pivot_rule": "none",
+            "max_tris": { "lod0": 20000, "lod1": 11000, "lod2": 5500 },
+            "max_material_slots": 6,
+            "max_lod_bounds_drift_m": 0.004
+          },
+          "modular_weapon": {
+            "reject_boundary_edges": false,
+            "require_non_overlapping_uv1": false,
+            "pivot_rule": "none",
+            "max_tris": { "lod0": 35000, "lod1": 18000, "lod2": 9500 },
+            "max_material_slots": 8,
+            "max_lod_bounds_drift_m": 0.005
+          }
+        }
+      },
+      "review": {
+        "default_style": "equipment_technical",
+        "styles": {
+          "equipment_technical": {
+            "engine": "CYCLES",
+            "resolution": [1280, 720],
+            "samples": 24,
+            "background_color": [0.24, 0.25, 0.27, 1.0],
+            "background_strength": 0.85,
+            "min_radius_m": 0.05,
+            "hero_distance_factor": 2.35,
+            "hero_min_distance_m": 0.22,
+            "hero_height_factor": 0.38,
+            "hero_lens_mm": 65,
+            "ortho_scale_factor": 2.15,
+            "lighting": {
+              "use_authored_lights": false,
+              "reference_radius_m": 1.0,
+              "min_radius_m": 0.05,
+              "area_size_factor": 0.9,
+              "min_area_size_m": 0.12,
+              "lights": [
+                { "name": "QA_Key", "direction": [1.4, -1.5, 1.7], "energy": 180 },
+                { "name": "QA_Fill", "direction": [-1.3, -0.8, 1.1], "energy": 110 },
+                { "name": "QA_Rim", "direction": [0.4, 1.7, 1.5], "energy": 150 }
+              ]
+            }
+          },
+          "equipment_daylight": {
+            "engine": "CYCLES",
+            "resolution": [1280, 720],
+            "samples": 48,
+            "background_color": [0.38, 0.42, 0.48, 1.0],
+            "background_strength": 1.0,
+            "min_radius_m": 0.05,
+            "hero_distance_factor": 2.25,
+            "hero_min_distance_m": 0.22,
+            "hero_height_factor": 0.42,
+            "hero_lens_mm": 68,
+            "ortho_scale_factor": 2.15,
+            "lighting": {
+              "use_authored_lights": false,
+              "reference_radius_m": 1.0,
+              "min_radius_m": 0.05,
+              "area_size_factor": 0.7,
+              "min_area_size_m": 0.12,
+              "lights": [
+                { "name": "QA_Key", "direction": [1.5, -1.3, 1.9], "energy": 260 },
+                { "name": "QA_Fill", "direction": [-1.5, -0.7, 1.2], "energy": 100 },
+                { "name": "QA_Rim", "direction": [0.3, 1.8, 1.4], "energy": 140 }
+              ]
+            }
+          }
+        }
+      }
+    }
+  },
+  "bundle_defaults": {
+    "roles": ["primary", "module", "optic", "magazine", "strap", "collision"],
+    "zero_root_location_roles": ["module", "optic", "magazine"]
+  },
+  "review_presets": {
+    "equipment": {
+      "style": "equipment_technical",
+      "resolution": [1280, 720],
+      "orthographic_views": ["hero", "right", "left", "top", "bottom"],
+      "closeup_distance_m": 0.45,
+      "range_shots_m": [1.5, 6.0],
+      "lods": [0, 1, 2],
+      "primary_lod": 0,
+      "azimuth_deg": 35,
+      "elevation_deg": 22,
+      "lens_mm": 65,
+      "min_radius_m": 0.05
+    }
+  }
+}

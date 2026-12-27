@@ -48,6 +48,17 @@ jobs:
           test -f "RELEASES/$VERSION_TAG.md"
           test -n "$(cat "RELEASES/$VERSION_TAG.md")"
 
+      - name: Build portable source archives
+        shell: bash
+        env:
+          VERSION_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          prefix="blender-agent-kit-${VERSION_TAG#v}"
+          git archive --format=tar.gz --prefix="$prefix/" -o "$RUNNER_TEMP/$prefix.tar.gz" HEAD
+          git archive --format=zip --prefix="$prefix/" -o "$RUNNER_TEMP/$prefix.zip" HEAD
+          (cd "$RUNNER_TEMP" && sha256sum "$prefix.tar.gz" "$prefix.zip" > "$prefix.sha256")
+
       - name: Package independently authored trial artifacts
         shell: bash
         run: |
@@ -69,6 +80,10 @@ jobs:
         run: |
           set -euo pipefail
           assets=()
+          prefix="blender-agent-kit-${VERSION_TAG#v}"
+          assets+=("$RUNNER_TEMP/$prefix.tar.gz")
+          assets+=("$RUNNER_TEMP/$prefix.zip")
+          assets+=("$RUNNER_TEMP/$prefix.sha256")
           if test -f "$RUNNER_TEMP/blender-agent-kit-independent-trial.tar.gz"; then
             assets+=("$RUNNER_TEMP/blender-agent-kit-independent-trial.tar.gz")
             assets+=("$RUNNER_TEMP/blender-agent-kit-independent-trial.tar.gz.sha256")

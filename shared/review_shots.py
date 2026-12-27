@@ -67,10 +67,16 @@ def _configure_world(scene, style_cfg: dict) -> None:
 
 
 def _look_at(obj, target) -> None:
-    from mathutils import Vector
+    import math
+    from mathutils import Euler, Vector
 
-    direction = Vector(target) - obj.location
-    obj.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
+    direction = (Vector(target) - obj.location).normalized()
+    if direction.z < -0.99:
+        obj.rotation_euler = Euler((0.0, 0.0, math.radians(-90.0)), "XYZ")
+    elif direction.z > 0.99:
+        obj.rotation_euler = Euler((math.radians(180.0), 0.0, math.radians(90.0)), "XYZ")
+    else:
+        obj.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
 
 
 def _ensure_camera(scene):
@@ -84,9 +90,13 @@ def _ensure_camera(scene):
     return scene.camera
 
 
-def _review_light_scale(radius: float, reference_radius: float = 2.5) -> float:
+def _review_light_scale(
+    radius: float,
+    reference_radius: float = 2.5,
+    min_radius: float = 0.5,
+) -> float:
     """Scale light power with squared subject radius to preserve approximate illuminance."""
-    safe_radius = max(float(radius), 0.5)
+    safe_radius = max(float(radius), float(min_radius))
     return (safe_radius / reference_radius) ** 2
 
 
@@ -108,7 +118,10 @@ def _ensure_lighting(
             obj.hide_render = True
 
     reference_radius = float(cfg.get("reference_radius_m", 2.5))
-    scale = _review_light_scale(radius, reference_radius=reference_radius)
+    min_light_radius = float(cfg.get("min_radius_m", 0.5))
+    scale = _review_light_scale(
+        radius, reference_radius=reference_radius, min_radius=min_light_radius
+    )
     placements = cfg.get("lights") or [
         {"name": "QA_Key", "direction": [1.5, -1.5, 1.8], "energy": 900.0},
         {"name": "QA_Fill", "direction": [-1.5, -0.7, 1.0], "energy": 500.0},
@@ -159,12 +172,20 @@ def _configure_view(
         camera.location = (cx, cy + d, cz)
         camera.data.type = "ORTHO"
         camera.data.ortho_scale = radius * ortho_factor
-    elif view == "side":
+    elif view in ("side", "left"):
         camera.location = (cx + d, cy, cz)
+        camera.data.type = "ORTHO"
+        camera.data.ortho_scale = radius * ortho_factor
+    elif view == "right":
+        camera.location = (cx - d, cy, cz)
         camera.data.type = "ORTHO"
         camera.data.ortho_scale = radius * ortho_factor
     elif view == "top":
         camera.location = (cx, cy, cz + d)
+        camera.data.type = "ORTHO"
+        camera.data.ortho_scale = radius * ortho_factor
+    elif view == "bottom":
+        camera.location = (cx, cy, cz - d)
         camera.data.type = "ORTHO"
         camera.data.ortho_scale = radius * ortho_factor
     else:
@@ -516,10 +537,12 @@ def run(
     scene.render.image_settings.file_format = "PNG"
     _configure_world(scene, effective_cfg)
 
+    min_radius = float(effective_cfg.get("min_radius_m", 0.5))
     base_bounds = inventory["bounds"]
     center = base_bounds["center"]
-    radius = max(max(base_bounds["size"]) * 0.6, 0.5)
+    radius = max(max(base_bounds["size"]) * 0.6, min_radius)
     camera = _ensure_camera(scene)
+    camera.data.clip_start = min(0.01, min_radius * 0.1)
     _ensure_lighting(scene, center, radius, effective_cfg.get("lighting"))
     damage_prefix = str(effective_cfg.get("damage_prefix", common.get("damage_prefix", "Damage_")))
     exclude_patterns = [str(v) for v in effective_cfg.get("exclude_patterns", [])]
@@ -528,34 +551,19 @@ def run(
     ]
 
     artifacts: dict[str, object] = {}
-    requested = views or list(effective_cfg.get("orthographic_views", ["hero", "front", "side", "top"]))
-    saved = _set_mesh_visibility(
-        scene,
-        lod=int(effective_cfg.get("primary_lod", 0)),
-        damage_mode="intact",
-        damage_prefix=damage_prefix,
-        exclude_patterns=exclude_patterns,
-        lod_pattern=lod_pattern,
-        collider_pattern=collider_pattern,
-    )
+    saved_collections = {
+        c.name: (bool(c.hide_render), bool(c.hide_viewport))
+        for c in bpy.data.collections
+    }
+    for c in bpy.data.collections:
+        c.hide_render = False
+        c.hide_viewport = False
+    bpy.context.view_layer.update()
     try:
-        bounds = _bounds_from_visible(scene, lod_pattern, collider_pattern) or base_bounds
-        c = bounds["center"]
-        r = max(max(bounds["size"]) * 0.6, 0.5)
-        for view in requested:
-            _configure_view(camera, view, c, r, effective_cfg)
-            out_file = out_path / f"review_{view}.png"
-            _render(scene, out_file)
-            artifacts[view] = str(out_file)
-    finally:
-        _restore_visibility(scene, saved)
-
-    closeup_distance = effective_cfg.get("closeup_distance_m")
-    if closeup_distance is not None:
-        primary_lod = int(effective_cfg.get("primary_lod", 0))
+        requested = views or list(effective_cfg.get("orthographic_views", ["hero", "front", "side", "top"]))
         saved = _set_mesh_visibility(
             scene,
-            lod=primary_lod,
+            lod=int(effective_cfg.get("primary_lod", 0)),
             damage_mode="intact",
             damage_prefix=damage_prefix,
             exclude_patterns=exclude_patterns,
@@ -563,34 +571,23 @@ def run(
             collider_pattern=collider_pattern,
         )
         try:
-            bounds = _bounds_from_visible(scene, lod_pattern, collider_pattern)
-            if bounds:
-                _configure_range(
-                    camera,
-                    bounds["center"],
-                    float(closeup_distance),
-                    float(effective_cfg.get("azimuth_deg", 45.0)),
-                    float(effective_cfg.get("elevation_deg", 45.0)),
-                    float(effective_cfg.get("lens_mm", effective_cfg.get("hero_lens_mm", 50.0))),
-                )
-                out_file = out_path / "review_closeup.png"
+            bounds = _bounds_from_visible(scene, lod_pattern, collider_pattern) or base_bounds
+            c = bounds["center"]
+            r = max(max(bounds["size"]) * 0.6, min_radius)
+            for view in requested:
+                _configure_view(camera, view, c, r, effective_cfg)
+                out_file = out_path / f"review_{view}.png"
                 _render(scene, out_file)
-                artifacts["closeup"] = {
-                    "lod": primary_lod,
-                    "distance_m": float(closeup_distance),
-                    "path": str(out_file),
-                }
+                artifacts[view] = str(out_file)
         finally:
             _restore_visibility(scene, saved)
 
-    ranges = [float(v) for v in effective_cfg.get("range_shots_m", [])]
-    lods = [int(v) for v in effective_cfg.get("lods", [0])]
-    if ranges:
-        range_artifacts: list[dict] = []
-        for lod in lods:
+        closeup_distance = effective_cfg.get("closeup_distance_m")
+        if closeup_distance is not None:
+            primary_lod = int(effective_cfg.get("primary_lod", 0))
             saved = _set_mesh_visibility(
                 scene,
-                lod=lod,
+                lod=primary_lod,
                 damage_mode="intact",
                 damage_prefix=damage_prefix,
                 exclude_patterns=exclude_patterns,
@@ -599,142 +596,216 @@ def run(
             )
             try:
                 bounds = _bounds_from_visible(scene, lod_pattern, collider_pattern)
-                if not bounds:
-                    continue
-                for distance in ranges:
+                if bounds:
                     _configure_range(
                         camera,
                         bounds["center"],
-                        distance,
+                        float(closeup_distance),
                         float(effective_cfg.get("azimuth_deg", 45.0)),
                         float(effective_cfg.get("elevation_deg", 45.0)),
                         float(effective_cfg.get("lens_mm", effective_cfg.get("hero_lens_mm", 50.0))),
                     )
-                    label = f"lod{lod}_{int(distance)}m"
-                    out_file = out_path / f"review_{label}.png"
+                    out_file = out_path / "review_closeup.png"
                     _render(scene, out_file)
-                    range_artifacts.append({"lod": lod, "distance_m": distance, "path": str(out_file)})
+                    artifacts["closeup"] = {
+                        "lod": primary_lod,
+                        "distance_m": float(closeup_distance),
+                        "path": str(out_file),
+                    }
             finally:
                 _restore_visibility(scene, saved)
-        artifacts["ranges"] = range_artifacts
 
-    if effective_cfg.get("damage_views", False):
-        damage_artifacts: list[dict] = []
-        for lod in [int(v) for v in effective_cfg.get("damage_lods", [0, 1])]:
+        ranges = [float(v) for v in effective_cfg.get("range_shots_m", [])]
+        lods = [int(v) for v in effective_cfg.get("lods", [0])]
+        if ranges:
+            range_artifacts: list[dict] = []
+            for lod in lods:
+                saved = _set_mesh_visibility(
+                    scene,
+                    lod=lod,
+                    damage_mode="intact",
+                    damage_prefix=damage_prefix,
+                    exclude_patterns=exclude_patterns,
+                    lod_pattern=lod_pattern,
+                    collider_pattern=collider_pattern,
+                )
+                try:
+                    bounds = _bounds_from_visible(scene, lod_pattern, collider_pattern)
+                    if not bounds:
+                        continue
+                    for distance in ranges:
+                        _configure_range(
+                            camera,
+                            bounds["center"],
+                            distance,
+                            float(effective_cfg.get("azimuth_deg", 45.0)),
+                            float(effective_cfg.get("elevation_deg", 45.0)),
+                            float(effective_cfg.get("lens_mm", effective_cfg.get("hero_lens_mm", 50.0))),
+                        )
+                        dist_tag = f"{int(distance)}" if float(distance).is_integer() else f"{distance:g}"
+                        label = f"lod{lod}_{dist_tag}m"
+                        out_file = out_path / f"review_{label}.png"
+                        _render(scene, out_file)
+                        range_artifacts.append({"lod": lod, "distance_m": distance, "path": str(out_file)})
+                finally:
+                    _restore_visibility(scene, saved)
+            artifacts["ranges"] = range_artifacts
+
+        if effective_cfg.get("damage_views", False):
+            damage_artifacts: list[dict] = []
+            for lod in [int(v) for v in effective_cfg.get("damage_lods", [0, 1])]:
+                saved = _set_mesh_visibility(
+                    scene,
+                    lod=lod,
+                    damage_mode="damage",
+                    damage_prefix=damage_prefix,
+                    exclude_patterns=exclude_patterns,
+                    lod_pattern=lod_pattern,
+                    collider_pattern=collider_pattern,
+                )
+                try:
+                    bounds = _bounds_from_visible(scene, lod_pattern, collider_pattern)
+                    if not bounds:
+                        continue
+                    r = max(max(bounds["size"]) * 0.6, min_radius)
+                    _configure_view(camera, "hero", bounds["center"], r, effective_cfg)
+                    out_file = out_path / f"review_lod{lod}_damage.png"
+                    _render(scene, out_file)
+                    damage_artifacts.append({"lod": lod, "path": str(out_file)})
+                finally:
+                    _restore_visibility(scene, saved)
+            artifacts["damage"] = damage_artifacts
+
+        variant_artifacts: list[dict] = []
+        for variant in effective_cfg.get("variant_views", []):
+            variant_id = str(variant.get("id", "variant"))
+            include = [str(v) for v in variant.get("include_patterns", [])]
+            if not include:
+                raise ValueError(f"Review variant '{variant_id}' requires include_patterns")
+            variant_exclude = [str(v) for v in variant.get("exclude_patterns", [])]
+            variant_lod = variant.get("lod")
             saved = _set_mesh_visibility(
                 scene,
-                lod=lod,
-                damage_mode="damage",
+                lod=int(variant_lod) if variant_lod is not None else None,
                 damage_prefix=damage_prefix,
-                exclude_patterns=exclude_patterns,
+                include_patterns=include,
+                exclude_patterns=variant_exclude,
                 lod_pattern=lod_pattern,
                 collider_pattern=collider_pattern,
             )
             try:
                 bounds = _bounds_from_visible(scene, lod_pattern, collider_pattern)
                 if not bounds:
-                    continue
-                r = max(max(bounds["size"]) * 0.6, 0.5)
-                _configure_view(camera, "hero", bounds["center"], r, effective_cfg)
-                out_file = out_path / f"review_lod{lod}_damage.png"
+                    raise ValueError(
+                        f"Review variant '{variant_id}' matched no visible meshes; patterns={include}"
+                    )
+                view = str(variant.get("view", "hero"))
+                r = max(max(bounds["size"]) * 0.6, min_radius)
+                _configure_view(camera, view, bounds["center"], r, effective_cfg)
+                out_file = out_path / f"review_{variant_id}.png"
                 _render(scene, out_file)
-                damage_artifacts.append({"lod": lod, "path": str(out_file)})
+                variant_artifacts.append({
+                    "id": variant_id,
+                    "lod": int(variant_lod) if variant_lod is not None else None,
+                    "include_patterns": include,
+                    "path": str(out_file),
+                })
             finally:
                 _restore_visibility(scene, saved)
-        artifacts["damage"] = damage_artifacts
+        if variant_artifacts:
+            artifacts["variants"] = variant_artifacts
 
-    variant_artifacts: list[dict] = []
-    for variant in effective_cfg.get("variant_views", []):
-        variant_id = str(variant.get("id", "variant"))
-        include = [str(v) for v in variant.get("include_patterns", [])]
-        if not include:
-            raise ValueError(f"Review variant '{variant_id}' requires include_patterns")
-        variant_exclude = [str(v) for v in variant.get("exclude_patterns", [])]
-        variant_lod = variant.get("lod")
-        saved = _set_mesh_visibility(
-            scene,
-            lod=int(variant_lod) if variant_lod is not None else None,
-            damage_prefix=damage_prefix,
-            include_patterns=include,
-            exclude_patterns=variant_exclude,
-            lod_pattern=lod_pattern,
-            collider_pattern=collider_pattern,
-        )
-        try:
-            bounds = _bounds_from_visible(scene, lod_pattern, collider_pattern)
-            if not bounds:
-                raise ValueError(
-                    f"Review variant '{variant_id}' matched no visible meshes; patterns={include}"
-                )
-            view = str(variant.get("view", "hero"))
-            r = max(max(bounds["size"]) * 0.6, 0.5)
-            _configure_view(camera, view, bounds["center"], r, effective_cfg)
-            out_file = out_path / f"review_{variant_id}.png"
-            _render(scene, out_file)
-            variant_artifacts.append({
-                "id": variant_id,
-                "lod": int(variant_lod) if variant_lod is not None else None,
-                "include_patterns": include,
-                "path": str(out_file),
-            })
-        finally:
-            _restore_visibility(scene, saved)
-    if variant_artifacts:
-        artifacts["variants"] = variant_artifacts
+        if effective_cfg.get("collision_view", False):
+            saved = _set_collision_overlay_visibility(
+                scene,
+                lod=int(effective_cfg.get("primary_lod", 0)),
+                damage_prefix=damage_prefix,
+                exclude_patterns=exclude_patterns,
+                lod_pattern=lod_pattern,
+                collider_pattern=collider_pattern,
+            )
+            wireframe_state: list[dict] = []
+            try:
+                bounds = _bounds_from_visible(scene, lod_pattern, collider_pattern)
+                if bounds:
+                    r = max(max(bounds["size"]) * 0.6, min_radius)
+                    wireframe_state = _prepare_collision_wireframe(
+                        scene, r, collider_pattern=collider_pattern
+                    )
+                    if wireframe_state:
+                        _configure_view(camera, "hero", bounds["center"], r, effective_cfg)
+                        out_file = out_path / "review_collision_outline.png"
+                        _render(scene, out_file)
+                        artifacts["collision"] = str(out_file)
+            finally:
+                _restore_collision_wireframe(wireframe_state)
+                _restore_visibility(scene, saved)
 
-    if effective_cfg.get("collision_view", False):
-        saved = _set_collision_overlay_visibility(
-            scene,
-            lod=int(effective_cfg.get("primary_lod", 0)),
-            damage_prefix=damage_prefix,
-            exclude_patterns=exclude_patterns,
-            lod_pattern=lod_pattern,
-            collider_pattern=collider_pattern,
-        )
-        wireframe_state: list[dict] = []
-        try:
-            bounds = _bounds_from_visible(scene, lod_pattern, collider_pattern)
-            if bounds:
-                r = max(max(bounds["size"]) * 0.6, 0.5)
-                wireframe_state = _prepare_collision_wireframe(
-                    scene, r, collider_pattern=collider_pattern
-                )
-                if wireframe_state:
-                    _configure_view(camera, "hero", bounds["center"], r, effective_cfg)
-                    out_file = out_path / "review_collision_outline.png"
-                    _render(scene, out_file)
-                    artifacts["collision"] = str(out_file)
-        finally:
-            _restore_collision_wireframe(wireframe_state)
-            _restore_visibility(scene, saved)
+        eye_artifacts: list[dict] = []
+        for eye_cfg in effective_cfg.get("eye_views", []):
+            eye_id = str(eye_cfg.get("id", "eye"))
+            sock = bpy.data.objects.get(str(eye_cfg.get("eye_socket", "")))
+            if sock is None:
+                continue
+            saved = _set_mesh_visibility(
+                scene,
+                lod=int(eye_cfg.get("lod", effective_cfg.get("primary_lod", 0))),
+                damage_mode="intact",
+                damage_prefix=damage_prefix,
+                exclude_patterns=exclude_patterns,
+                lod_pattern=lod_pattern,
+                collider_pattern=collider_pattern,
+            )
+            try:
+                from mathutils import Vector
 
-    effective_reference = reference_fbx or effective_cfg.get("reference_fbx")
-    if effective_reference:
-        saved = _set_mesh_visibility(
-            scene,
-            lod=int(effective_cfg.get("primary_lod", 0)),
-            damage_mode="intact",
-            damage_prefix=damage_prefix,
-            exclude_patterns=exclude_patterns,
-            lod_pattern=lod_pattern,
-            collider_pattern=collider_pattern,
-        )
-        try:
-            subject_bounds = _bounds_from_visible(scene, lod_pattern, collider_pattern)
-            if subject_bounds:
-                artifacts["silhouette_comparison"] = _render_reference_silhouette(
-                    scene,
-                    camera,
-                    subject_bounds,
-                    str(effective_reference),
-                    out_path / "review_silhouette_comparison.png",
-                    damage_prefix=damage_prefix,
-                    exclude_patterns=reference_exclude_patterns,
-                    collider_pattern=collider_pattern,
-                    style_cfg=effective_cfg,
-                )
-        finally:
-            _restore_visibility(scene, saved)
+                ep = sock.matrix_world.translation
+                eye_off = Vector([float(v) for v in eye_cfg.get("eye_offset_m", [0.0, 0.18, 0.0])])
+                look_off = Vector([float(v) for v in eye_cfg.get("look_offset_m", [0.0, -1.5, 0.0])])
+                camera.data.type = "PERSP"
+                camera.data.lens = float(eye_cfg.get("lens_mm", 80.0))
+                camera.location = ep + eye_off
+                _look_at(camera, ep + look_off)
+                out_file = out_path / f"review_eye_{eye_id}.png"
+                _render(scene, out_file)
+                eye_artifacts.append({"id": eye_id, "eye_socket": sock.name, "path": str(out_file)})
+            finally:
+                _restore_visibility(scene, saved)
+        if eye_artifacts:
+            artifacts["eye_views"] = eye_artifacts
+
+        effective_reference = reference_fbx or effective_cfg.get("reference_fbx")
+        if effective_reference:
+            saved = _set_mesh_visibility(
+                scene,
+                lod=int(effective_cfg.get("primary_lod", 0)),
+                damage_mode="intact",
+                damage_prefix=damage_prefix,
+                exclude_patterns=exclude_patterns,
+                lod_pattern=lod_pattern,
+                collider_pattern=collider_pattern,
+            )
+            try:
+                subject_bounds = _bounds_from_visible(scene, lod_pattern, collider_pattern)
+                if subject_bounds:
+                    artifacts["silhouette_comparison"] = _render_reference_silhouette(
+                        scene,
+                        camera,
+                        subject_bounds,
+                        str(effective_reference),
+                        out_path / "review_silhouette_comparison.png",
+                        damage_prefix=damage_prefix,
+                        exclude_patterns=reference_exclude_patterns,
+                        collider_pattern=collider_pattern,
+                        style_cfg=effective_cfg,
+                    )
+            finally:
+                _restore_visibility(scene, saved)
+    finally:
+        for c in bpy.data.collections:
+            if c.name in saved_collections:
+                c.hide_render, c.hide_viewport = saved_collections[c.name]
+        bpy.context.view_layer.update()
 
     return {
         "status": "ok",

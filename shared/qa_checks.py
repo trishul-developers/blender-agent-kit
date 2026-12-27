@@ -349,6 +349,235 @@ def _check_uv_rules(errors: list[dict], inventory: dict, rules: list[dict]) -> l
     return reports
 
 
+def _check_collinearity(errors: list[dict], inventory: dict, rules: list[dict]) -> list[dict]:
+    """Verify named sockets/nodes share collinear coordinates along requested axes."""
+    reports: list[dict] = []
+    by_name = {o["name"]: o for o in inventory["objects"]}
+    for rule in rules:
+        rid = str(rule.get("id", "collinearity"))
+        sockets = list(rule.get("sockets", []))
+        axes = [str(a).upper() for a in rule.get("axes", ["X", "Z"])]
+        tol = float(rule.get("tolerance_m", 0.0005))
+        missing = [s for s in sockets if s not in by_name]
+        if len(sockets) < 2 or missing:
+            _error(errors, "collinearity_missing_socket", f"{rid}: missing socket(s) {missing}")
+            continue
+        bad_axes = [ax for ax in axes if ax not in _AXIS_INDEX]
+        if bad_axes:
+            _error(errors, "invalid_collinearity_rule", f"{rid}: unknown axis {bad_axes}")
+            continue
+        pts = [by_name[s]["world_location"] for s in sockets]
+        max_err = 0.0
+        for p in pts[1:]:
+            for ax in axes:
+                idx = _AXIS_INDEX[ax]
+                max_err = max(max_err, abs(float(p[idx]) - float(pts[0][idx])))
+        reports.append({
+            "id": rid,
+            "sockets": sockets,
+            "axes": axes,
+            "max_error_m": max_err,
+            "tolerance_m": tol,
+            "passed": max_err <= tol,
+        })
+        if max_err > tol:
+            _error(
+                errors,
+                "collinearity_error",
+                f"{rid}: max deviation {max_err:.6f} m > tolerance {tol:.6f} m across {sockets}",
+            )
+    return reports
+
+
+def _check_optical_bores(errors: list[dict], rules: list[dict]) -> list[dict]:
+    """Verify zero opaque polygons intrude inside a hollow cylindrical optical viewing aperture."""
+    import math
+    import bpy
+
+    reports: list[dict] = []
+    for rule in rules:
+        rid = str(rule.get("id", "optical_bore"))
+        mesh_name = str(rule.get("mesh", ""))
+        eye_name = str(rule.get("eye_socket", ""))
+        obj = bpy.data.objects.get(mesh_name)
+        eye = bpy.data.objects.get(eye_name)
+        if obj is None or obj.type != "MESH" or eye is None:
+            _error(errors, "optical_bore_missing", f"{rid}: missing mesh '{mesh_name}' or eye socket '{eye_name}'")
+            continue
+        axis = str(rule.get("axis", "Y")).upper()
+        if axis not in _AXIS_INDEX:
+            _error(errors, "invalid_optical_bore_rule", f"{rid}: unknown axis {axis}")
+            continue
+        ax_i = _AXIS_INDEX[axis]
+        perp = [i for i in range(3) if i != ax_i]
+        half_len = float(rule.get("tube_half_length_m", 0.05))
+        aperture_r = float(rule.get("aperture_radius_m", 0.012))
+        ignore_mats = set(rule.get("ignore_materials", []))
+        eye_pos = eye.matrix_world.translation
+
+        intruding = 0
+        for poly in obj.data.polygons:
+            mat = (
+                obj.data.materials[poly.material_index]
+                if poly.material_index < len(obj.data.materials)
+                else None
+            )
+            if mat and mat.name in ignore_mats:
+                continue
+            cw = obj.matrix_world @ poly.center
+            if abs(cw[ax_i] - eye_pos[ax_i]) < half_len:
+                rad = math.hypot(cw[perp[0]] - eye_pos[perp[0]], cw[perp[1]] - eye_pos[perp[1]])
+                if rad < aperture_r:
+                    intruding += 1
+        reports.append({
+            "id": rid,
+            "mesh": mesh_name,
+            "eye_socket": eye_name,
+            "aperture_radius_m": aperture_r,
+            "intruding_opaque_faces": intruding,
+            "passed": intruding == 0,
+        })
+        if intruding > 0:
+            _error(
+                errors,
+                "optical_bore_obstruction",
+                f"{rid}: {intruding} opaque face(s) intrude within {aperture_r:.4f} m aperture of {eye_name}",
+                mesh_name,
+            )
+    return reports
+
+
+def _check_articulation(errors: list[dict], inventory: dict, rules: list[dict]) -> list[dict]:
+    """Temporarily articulate pivots/hinges, verify resulting extents & clearances, then restore."""
+    import math
+    import bpy
+    from mathutils import Euler, Vector
+
+    reports: list[dict] = []
+    if not rules:
+        return reports
+    primary_names = [
+        o["name"] for o in inventory["objects"]
+        if o["type"] == "MESH" and not o.get("excluded_from_lod") and int(o.get("lod", 0)) == 0
+    ]
+
+    def _objs_bounds(obj_names: list[str]) -> tuple[list[float], list[float]] | None:
+        bpy.context.view_layer.update()
+        mins, maxs = [float("inf")] * 3, [float("-inf")] * 3
+        found = False
+        for name in obj_names:
+            o = bpy.data.objects.get(name)
+            if o is None or o.type != "MESH" or not o.data.vertices:
+                continue
+            found = True
+            mw = o.matrix_world
+            for v in o.data.vertices:
+                w = mw @ v.co
+                for i in range(3):
+                    if w[i] < mins[i]:
+                        mins[i] = w[i]
+                    if w[i] > maxs[i]:
+                        maxs[i] = w[i]
+        return (mins, maxs) if found else None
+
+    for rule in rules:
+        rid = str(rule.get("id", "articulation"))
+        piv_name = str(rule.get("pivot", ""))
+        piv = bpy.data.objects.get(piv_name)
+        if piv is None:
+            _error(errors, "articulation_missing_pivot", f"{rid}: pivot '{piv_name}' not found")
+            continue
+        orig_loc = piv.location.copy()
+        orig_rot = piv.rotation_euler.copy()
+        dloc = [float(v) for v in rule.get("delta_location_m", [0.0, 0.0, 0.0])]
+        drot = [float(v) for v in rule.get("delta_rotation_deg", [0.0, 0.0, 0.0])]
+        excl = list(rule.get("exclude_patterns", []))
+        target_names = [n for n in primary_names if not excl or not _match_any(n, excl)]
+        entry: dict = {"id": rid, "pivot": piv_name, "passed": True}
+        try:
+            piv.location = orig_loc + Vector(dloc)
+            piv.rotation_euler = Euler((
+                orig_rot.x + math.radians(drot[0]),
+                orig_rot.y + math.radians(drot[1]),
+                orig_rot.z + math.radians(drot[2]),
+            ), "XYZ")
+            if "expected_extent_m" in rule:
+                ax_name = str(rule.get("expected_extent_axis", "Y")).upper()
+                idx = _AXIS_INDEX[ax_name]
+                b = _objs_bounds(target_names)
+                if b is None:
+                    _error(errors, "articulation_no_bounds", f"{rid}: no meshes matched")
+                    entry["passed"] = False
+                else:
+                    actual = b[1][idx] - b[0][idx]
+                    expected = float(rule["expected_extent_m"])
+                    tol = float(rule.get("tolerance_m", 0.005))
+                    entry["extent_m"] = actual
+                    entry["expected_extent_m"] = expected
+                    if abs(actual - expected) > tol:
+                        entry["passed"] = False
+                        _error(
+                            errors,
+                            "articulation_extent",
+                            f"{rid}: articulated {ax_name} extent {actual:.4f} m != {expected:.4f} ± {tol:.4f} m",
+                            piv_name,
+                        )
+            if "clearance_object" in rule:
+                cname = str(rule["clearance_object"])
+                c_ax = str(rule.get("clearance_axis", "X")).upper()
+                cidx = _AXIS_INDEX[c_ax]
+                cb = _objs_bounds([cname])
+                if cb is None:
+                    _error(errors, "articulation_missing_clearance", f"{rid}: clearance object '{cname}' not found")
+                    entry["passed"] = False
+                else:
+                    entry["clearance_min_m"] = cb[0][cidx]
+                    entry["clearance_max_m"] = cb[1][cidx]
+                    if "min_coord_m" in rule and cb[0][cidx] < float(rule["min_coord_m"]):
+                        entry["passed"] = False
+                        _error(
+                            errors,
+                            "articulation_clearance",
+                            f"{rid}: {cname} min {c_ax}={cb[0][cidx]:.4f} m < required {float(rule['min_coord_m']):.4f} m",
+                            cname,
+                        )
+                    if "max_coord_m" in rule and cb[1][cidx] > float(rule["max_coord_m"]):
+                        entry["passed"] = False
+                        _error(
+                            errors,
+                            "articulation_clearance",
+                            f"{rid}: {cname} max {c_ax}={cb[1][cidx]:.4f} m > required {float(rule['max_coord_m']):.4f} m",
+                            cname,
+                        )
+        finally:
+            piv.location = orig_loc
+            piv.rotation_euler = orig_rot
+            bpy.context.view_layer.update()
+        reports.append(entry)
+    return reports
+
+
+def _check_lod_bounds_parity(errors: list[dict], lods: dict[int, dict], max_drift_m: float | None) -> list[dict]:
+    """Verify LOD1+ silhouette bounding-box size stays within max_drift_m of LOD0."""
+    reports: list[dict] = []
+    if max_drift_m is None or 0 not in lods or not lods[0].get("bounds"):
+        return reports
+    base_size = lods[0]["bounds"]["size"]
+    for idx in sorted(lods):
+        if idx == 0 or not lods[idx].get("bounds"):
+            continue
+        cur_size = lods[idx]["bounds"]["size"]
+        drift = max(abs(cur_size[i] - base_size[i]) for i in range(3))
+        reports.append({"lod": idx, "max_drift_m": drift, "limit_m": float(max_drift_m), "passed": drift <= float(max_drift_m)})
+        if drift > float(max_drift_m):
+            _error(
+                errors,
+                "lod_bounds_drift",
+                f"LOD{idx} bounding silhouette drift {drift:.4f} m > max {float(max_drift_m):.4f} m vs LOD0",
+            )
+    return reports
+
+
 def run(
     target: str = "unity",
     asset_class: str = "solid_prop",
@@ -511,6 +740,14 @@ def run(
     symmetry_report = _check_symmetry(errors, inventory, rules.get("mirror_symmetry", {}))
     dimension_report = _check_dimension_boxes(errors, inventory, list(rules.get("dimension_boxes", [])))
     uv_report = _check_uv_rules(errors, inventory, list(rules.get("uv_checks", [])))
+    alignment_report = _check_collinearity(errors, inventory, list(rules.get("collinearity_checks", [])))
+    optical_bore_report = _check_optical_bores(errors, list(rules.get("optical_bore_checks", [])))
+    articulation_report = _check_articulation(errors, inventory, list(rules.get("articulation_checks", [])))
+    lod_bounds_report = _check_lod_bounds_parity(
+        errors,
+        lods,
+        rules.get("max_lod_bounds_drift_m", common.get("max_lod_bounds_drift_m")),
+    )
 
     return {
         "status": "ok" if not errors else "error",
@@ -525,6 +762,10 @@ def run(
             "symmetry": symmetry_report,
             "dimensions": dimension_report,
             "uv": uv_report,
+            "alignment": alignment_report,
+            "optical_bores": optical_bore_report,
+            "articulation": articulation_report,
+            "lod_bounds": lod_bounds_report,
         },
         "inventory": inventory,
     }

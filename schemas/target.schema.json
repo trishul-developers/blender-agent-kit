@@ -363,6 +363,178 @@
                   },
                   "additionalProperties": false
                 }
+              },
+              "max_lod_bounds_drift_m": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "collinearity_checks": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "sockets"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "sockets": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "minItems": 2
+                    },
+                    "axes": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "X",
+                          "Y",
+                          "Z"
+                        ]
+                      },
+                      "minItems": 1
+                    },
+                    "tolerance_m": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "optical_bore_checks": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "mesh",
+                    "eye_socket"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "mesh": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "eye_socket": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "axis": {
+                      "type": "string",
+                      "enum": [
+                        "X",
+                        "Y",
+                        "Z"
+                      ]
+                    },
+                    "tube_half_length_m": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "aperture_radius_m": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "ignore_materials": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "articulation_checks": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "pivot"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "pivot": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "delta_location_m": {
+                      "type": "array",
+                      "items": {
+                        "type": "number"
+                      },
+                      "minItems": 3,
+                      "maxItems": 3
+                    },
+                    "delta_rotation_deg": {
+                      "type": "array",
+                      "items": {
+                        "type": "number"
+                      },
+                      "minItems": 3,
+                      "maxItems": 3
+                    },
+                    "exclude_patterns": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "expected_extent_m": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "expected_extent_axis": {
+                      "type": "string",
+                      "enum": [
+                        "X",
+                        "Y",
+                        "Z"
+                      ]
+                    },
+                    "tolerance_m": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "clearance_object": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "clearance_axis": {
+                      "type": "string",
+                      "enum": [
+                        "X",
+                        "Y",
+                        "Z"
+                      ]
+                    },
+                    "min_coord_m": {
+                      "type": "number"
+                    },
+                    "max_coord_m": {
+                      "type": "number"
+                    }
+                  },
+                  "additionalProperties": false
+                }
               }
             }
           }
@@ -428,6 +600,10 @@
                 "type": "number",
                 "exclusiveMinimum": 0
               },
+              "min_radius_m": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
               "hero_min_distance_m": {
                 "type": "number",
                 "exclusiveMinimum": 0
@@ -450,6 +626,10 @@
                     "type": "boolean"
                   },
                   "reference_radius_m": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "min_radius_m": {
                     "type": "number",
                     "exclusiveMinimum": 0
                   },

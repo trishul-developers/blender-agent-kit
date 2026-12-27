@@ -26,6 +26,45 @@ AGENT_DEST_MAP = {
     "claude": ".claude/skills",
 }
 
+AGENT_PROJECT_DEST_MAP = {
+    "agents": ".agents/skills",
+    "antigravity": ".agents/skills",
+    "claude": ".claude/skills",
+    "codex": ".agents/skills",
+    "cursor": ".agents/skills",
+    "gemini": ".agents/skills",
+    "copilot": ".agents/skills",
+    "opencode": ".agents/skills",
+}
+
+AGENT_GLOBAL_DEST_MAP = {
+    "agents": ".agents/skills",
+    "antigravity": ".gemini/config/skills",
+    "claude": ".claude/skills",
+    "codex": ".codex/skills",
+    "cursor": ".cursor/skills",
+    "gemini": ".gemini/config/skills",
+    "copilot": ".agents/skills",
+    "opencode": ".config/opencode/skills",
+}
+
+
+def resolve_dest_roots(agent: str, project_dir: Path | None = None) -> list[Path]:
+    base = project_dir.resolve() if project_dir else Path.home()
+    table = AGENT_PROJECT_DEST_MAP if project_dir else AGENT_GLOBAL_DEST_MAP
+    if agent == "all":
+        keys = ["agents", "claude"]
+    elif agent in table:
+        keys = [agent]
+    else:
+        keys = ["agents"]
+    roots: list[Path] = []
+    for key in keys:
+        dest = base / table[key]
+        if dest not in roots:
+            roots.append(dest)
+    return roots
+
 
 def _create_link(src: Path, dst: Path, copy_mode: bool = False) -> str:
     dst.parent.mkdir(parents=True, exist_ok=True)
@@ -96,14 +135,10 @@ def install_skills(
     pack_list = packs or []
     skill_dirs = collect_skill_dirs(root, target_list, pack_list)
 
-    base = project_dir.resolve() if project_dir else Path.home()
-    dest_keys = ["agents", "claude"] if agent == "all" else (
-        ["claude"] if agent == "claude" else ["agents"]
-    )
+    dest_roots = resolve_dest_roots(agent, project_dir=project_dir)
 
     installed: list[dict] = []
-    for key in dest_keys:
-        dest_root = base / AGENT_DEST_MAP[key]
+    for dest_root in dest_roots:
         for sdir in skill_dirs:
             dst = dest_root / sdir.name
             mode = _create_link(sdir, dst, copy_mode=copy_mode)
@@ -123,7 +158,7 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description="Install blender-agent-kit skills for AI coding agents.")
     p.add_argument(
         "--agent",
-        choices=["all", "claude", "codex", "cursor", "gemini", "copilot", "opencode"],
+        choices=["all", "agents", "antigravity", "claude", "codex", "cursor", "gemini", "copilot", "opencode"],
         default="all",
     )
     p.add_argument("--targets", nargs="*", default=["unity"], help="Target plugins (e.g. unity)")

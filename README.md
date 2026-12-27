@@ -32,7 +32,7 @@ The emphasis is not only on generating geometry. The goal is to let an agent pro
 
 ## Independently tested — two real 3D asset workflows
 
-**Canonical reproduction:** [`demo/README.md`](demo/README.md) documents the v0.2.3+ source-bound full/smoke entrypoints. The separate `demos/` tree is retained only as historical v0.2.1 provenance.
+**Canonical reproduction:** [`demo/README.md`](demo/README.md) documents the v0.3.0+ source-bound full/smoke entrypoints. The separate `demos/` tree is retained only as historical v0.2.1 provenance.
 
 A separate agent installed **Blender 5.2.4 LTS** and the **unmodified Blender Agent Kit v0.2.1** release, then authored two new assets from scratch. It recorded installation friction, actual QA failures, output files, real Blender FBX round trips, and an estimated with-kit versus no-kit effort comparison. This is an **agent-authored field trial**, not a controlled benchmark or Unity Editor test.
 
@@ -133,7 +133,7 @@ The supplied ZIP contains both Python builders, both `.blend` scenes, original r
 
 **Bottom line:** In the supplied two-subagent comparison, the kit-guided arm produced a **Blender Agent Kit policy-QA-passing Blender asset for the Unity target, with structured export evidence** with less recorded Blender compute and less custom pipeline code, at the cost of more agent turns and less polished default presentation renders. These are **single-run observed outcomes**, not universally guaranteed percentage savings. The earlier independent SupplyCrate/Sci-Fi **74–80% pipeline / 55–63% end-to-end** figures remain separate *retrospective estimates*.
 
-*Evidence provenance:* `blind_a_b_benchmark_quadcopter_assembly_in_blender_plain_bpy_vs_blender_agent_kit.html` and `quadcopter-blind-ab-assets.zip`, supplied after the earlier exploratory report. The source archive contains `arm_a_no_skill/`, `arm_b_with_skill/` and `audit/` with raw scenes, code, renders and structured checks; the full archive and HTML have **not yet been published to the repository**, so this README describes submitted evidence rather than a maintainer rerun.
+*Evidence provenance:* the supplied [HTML benchmark report](demo/blind_a_b_benchmark_quadcopter_assembly_in_blender_plain_bpy_vs_blender_agent_kit.html) and [asset archive](demo/quadcopter-blind-ab-assets.zip) are now published under `demo/`. The source archive contains `arm_a_no_skill/`, `arm_b_with_skill/` and `audit/` with raw scenes, code, renders and structured checks. This README describes that submitted evidence, **not** a maintainer rerun.
 
 ---
 
@@ -271,20 +271,59 @@ Core mechanics stay reusable. Engine semantics belong in target plugins. Project
 
 **Policy boundary:** the Unity target now contains engine facts such as coordinate/export/URP-HDRP behavior. Generic triangle/material budgets, pivot/UV expectations, naming conventions, and LOD transition defaults live in the reusable `realtime-default` production policy. The policy is resolved automatically for backwards-compatible CLI behavior and can be overridden by a project profile.
 
-## Quick start
+## Quick start: fresh device
+
+**Requirements:** Python 3.10+ for host commands (stdlib-only; optional `numpy`/`jsonschema`/`Pillow` are only needed for development tests and review contact sheets) and **Blender 5.2 LTS+** for Blender-backed commands. Host discovery does not require Blender.
+
+Extract the portable release archive or clone the repository, then from the kit root:
 
 ```bash
-# Generic core + Unity target
-python tools/install.py --agent all --targets unity
-
-# Optional project-profile skills
+# Generic core + Unity target + optional profile skills (global agent destinations)
 python tools/install.py --agent all --targets unity --packs profiles
 
-python tools/doctor.py --device auto
+# One specific agent:
+python tools/install.py --agent codex --targets unity --packs profiles
+
+# Install into one project instead of the user profile:
+python tools/install.py --agent claude --targets unity --packs profiles --project .
+
+# Filesystem without symlink/junction support (copy mode):
+python tools/install.py --agent antigravity --targets unity --packs profiles --project . --copy
+```
+
+On Windows the wrapper `powershell -ExecutionPolicy Bypass -File .\install\install.ps1 ...` is equivalent; on Linux/macOS use `bash install/install.sh ...` (invokes `python3`). `--agent` accepts `all`, `agents`, `antigravity`, `claude`, `codex`, `cursor`, `gemini`, `copilot`, or `opencode`.
+
+| Agent | Global install root | Project install root (`--project`) |
+| --- | --- | --- |
+| `claude` | `~/.claude/skills` | `<project>/.claude/skills` |
+| `codex` | `~/.codex/skills` | `<project>/.agents/skills` |
+| `cursor` | `~/.cursor/skills` | `<project>/.agents/skills` |
+| `opencode` | `~/.config/opencode/skills` | `<project>/.agents/skills` |
+| `antigravity`, `gemini` | `~/.gemini/config/skills` | `<project>/.agents/skills` |
+| `agents`, `copilot` | `~/.agents/skills` | `<project>/.agents/skills` |
+| `all` | `~/.agents/skills` and `~/.claude/skills` | `<project>/.agents/skills` and `<project>/.claude/skills` |
+
+The installer writes a kit-root pointer manifest (`%LOCALAPPDATA%\blender-agent-kit\manifest.json` on Windows; `$XDG_CONFIG_HOME/blender-agent-kit/manifest.json` or `~/.config/blender-agent-kit/manifest.json` elsewhere). Installed skill links and copied entries resolve the kit through that manifest, so after extracting or moving the kit on a new device, re-run the installer once.
+
+Verify the fresh device without launching Blender, then check Blender/GPU readiness:
+
+```bash
+python skills/core/blender-core/scripts/run.py capabilities --json
+python skills/core/blender-core/scripts/run.py contract \
+  --target unity --project-profile tactical-equipment \
+  --asset-class optical_equipment --profile tactical_urp
+python tools/doctor.py --device auto   # or --blender <path>, or set BLENDER_EXECUTABLE
 python tools/run_tests.py --suite host
+```
+
+Then run the Blender-backed suites (using discovered Blender or `--blender`):
+
+```bash
 python tools/run_tests.py --suite core
 python tools/run_tests.py --suite targets
 ```
+
+Release archives (`blender-agent-kit-<version>.tar.gz`/`.zip` plus SHA256) are attached to GitHub Releases so a new device can start from one extracted directory with no Git history or machine state.
 
 ## Single agent entrypoint
 
@@ -313,20 +352,18 @@ python skills/core/blender-core/scripts/run.py review \
   --blend asset.blend --device auto --out review/
 ```
 
-## What's new in v0.2.3
+## What's new in v0.3.0
 
-v0.2.3 focuses on **agent efficiency, explicit policy boundaries, reproducibility, and measurable automation**:
+v0.3.0 adds a **reusable small-prop, optics, and modular-weapon equipment pipeline** plus stronger declarative QA/review evidence and fresh-device install portability:
 
-- **Agent-first discovery:** `capabilities --json` and `contract` expose executable truth and resolved production requirements without launching Blender.
-- **31.7% slimmer hot-path skills:** the 10 primary `SKILL.md` files dropped from ~1,800 to 1,229 words while retaining critical Blender/PBR guardrails.
-- **Engine/policy separation:** Unity owns engine semantics; reusable `realtime-default` owns generic triangle/material/pivot/UV/naming policy.
-- **Configurable review styles:** headless-safe `technical` and presentation-oriented `showcase` styles replace hidden camera/light/render constants.
-- **QA-gated `deliver`:** inspect → QA → optional pack → review → export/bundle, with fail-closed gating and per-stage timings.
-- **Executable `batch`:** bounded folder QA/pack/export/bundle/deliver with safe source/config/tool/Blender-aware caching and measured telemetry.
-- **Canonical demo entrypoints:** `demo/SupplyCrate/run_demo.py` and `demo/SciFiKit/run_demo.py` provide full and CI-smoke reproduction paths.
-- **Current Sci-Fi material proof:** canonical reproduction validates the optional source-bound Unity `_EmissionMap`.
+- **Tactical-equipment project profile:** optional overlay with `held_equipment`, `optical_equipment`, and `modular_weapon` asset classes, `tactical_urp` / `gltf_orm` texture profiles, small-prop review styles, and the `equipment` review preset.
+- **Reusable authoring helpers:** `shared.cad_primitives` (watertight millimetre-to-metre BMesh CAD primitives), `shared.pbr_bake` (emission/normal/AO baking to exact BaseColor/Normal/ORM/URP_Mask maps with material-slot preservation), and `shared.lod_builder` (silhouette-preserving LOD chains plus relative-path `.blend` saving).
+- **Declarative equipment QA:** `collinearity_checks`, `optical_bore_checks`, `articulation_checks`, and `max_lod_bounds_drift_m` are schema-defined, resolved by `contract`, and reported in QA evidence.
+- **Hidden-LOD and review fixes:** scene inspection evaluates hidden LOD collections accurately; review adds `left`/`right`/`bottom` orthographic views, `eye_views`, `min_radius_m` small-prop scaling, decimal-safe range-shot labels, and collection-visibility restoration.
+- **Fresh-device portability:** per-agent global/project install destinations (`agents`, `antigravity`, `codex`, `cursor`, `gemini`, `copilot`, `opencode`, `claude`), documented clean-device setup, portable release archives, and host tests that simulate a clean install and offline discovery.
+- **Published blind A/B evidence:** the quadcopter comparison HTML report and asset archive now live under `demo/`.
 
-See [v0.2.3 release notes](RELEASES/v0.2.3.md) for the complete evidence, benchmark context, compatibility notes, and limits.
+See [v0.3.0 release notes](RELEASES/v0.3.0.md) for details, evidence, compatibility notes, and limits. Previous release: [v0.2.3 notes](RELEASES/v0.2.3.md).
 
 ## Production capabilities in v0.2.x
 
@@ -352,7 +389,10 @@ Compared with v0.1, v0.2 adds:
 - stronger Blender fresh-import comparison;
 - deterministic build hashes including tool/config identity;
 - profile-driven review presets with close-up, 50/150/400m shots, per-LOD views, damage views, collision outline, and reference-FBX silhouette comparison;
-- optional `tactical-vehicle` profile demonstrating reusable tracked-vehicle conventions without modifying the base Unity target.
+- optional `tactical-vehicle` profile demonstrating reusable tracked-vehicle conventions without modifying the base Unity target;
+- declarative socket collinearity, hollow optical-bore, articulation/clearance, and LOD bounds-parity QA (v0.3.0);
+- reusable CAD/PBR/LOD authoring helpers and optional `tactical-equipment` profile (v0.3.0);
+- per-agent project/global skill destinations, `eye_views` review shots, and portable release archives (v0.3.0).
 
 ## Unity static hierarchy export
 
@@ -397,7 +437,7 @@ A project profile is an in-memory overlay over an engine target. It can add:
 
 The stored base target is never mutated.
 
-The optional built-in profile is:
+The first optional built-in profile is:
 
 ```text
 plugins/profiles/blender-profile-tactical-vehicle/
@@ -420,7 +460,20 @@ It demonstrates reusable production conventions:
   - damage views;
   - collision outline.
 
-Exact game-specific dimensions, socket inventories, simulation rules, faction/contact knowledge, content IDs, or prefab logic belong in downstream profile files.
+The second optional built-in profile is:
+
+```text
+plugins/profiles/blender-profile-tactical-equipment/
+```
+
+It demonstrates reusable small-prop, optics, and modular-weapon conventions without modifying the base Unity target:
+
+- asset classes `held_equipment`, `optical_equipment`, and `modular_weapon` with LOD0–LOD2 budgets, material slot limits, and `max_lod_bounds_drift_m`;
+- `tactical_urp` (`BaseColor`, 16-bit OpenGL `Normal`, URP `Mask`) and `gltf_orm` (`BaseColor`, 16-bit `Normal`, `ORM`) texture profiles;
+- small-prop review styles `equipment_technical` / `equipment_daylight` and the `equipment` review preset (`min_radius_m: 0.05`, full orthographic elevations, close-up, and LOD range shots);
+- shared helpers `shared.cad_primitives`, `shared.pbr_bake`, and `shared.lod_builder` for precision millimetre CAD geometry, canonical PBR baking, and silhouette-preserving LOD chains.
+
+A new hardware device or asset family stays reusable without editing kit code: add a downstream project profile overlay with its own asset class, dimensions, socket table, and `collinearity_checks` / `optical_bore_checks` / `articulation_checks`, then resolve it with `contract` and `qa`. Exact game-specific dimensions, socket inventories, simulation rules, faction/contact knowledge, content IDs, or prefab logic belong in downstream profile files.
 
 ### Minimal external profile example
 
@@ -681,6 +734,8 @@ A downstream project may use a separate scratch-Unity verifier against bundle ev
 - [Asset QA](skills/core/blender-asset-qa/SKILL.md)
 - [Semantic bundle export](skills/core/blender-bundle/SKILL.md)
 - [Tactical vehicle profile](plugins/profiles/blender-profile-tactical-vehicle/SKILL.md)
+- [Tactical equipment profile](plugins/profiles/blender-profile-tactical-equipment/SKILL.md)
+- [v0.3.0 release notes](RELEASES/v0.3.0.md)
 
 ## Commercial Support & Custom Work
 

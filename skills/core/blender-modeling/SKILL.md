@@ -8,6 +8,7 @@ description: Use when creating or refining Blender meshes, props, or modular kit
 Before authoring, obtain the production contract with `run.py contract`.
 
 - Author deterministic Blender/Python source and retain it with the `.blend`.
+- Use `shared.cad_primitives` for watertight mm-to-metre BMesh CAD geometry (continuous stepped tubes/cylinders, extruded profiles, knurled rings, Picatinny rails, rounded rods, straps, and sockets) to prevent coplanar-cap non-manifold T-junctions.
 - Use the contract's units, naming, pivot/ground, material, and geometry rules; do not assume a universal prop convention.
 - Keep topology intentional and modifiers non-destructive while iterating.
 - Before QA/export, satisfy the contract's transform rules (including applied/negative scale requirements).

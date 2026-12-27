@@ -29,6 +29,7 @@ def _qa_contract(common: dict, rules: dict) -> dict:
             "max_tris": dict(rules.get("max_tris", {})),
             "require_monotonic_tris": bool(common.get("require_monotonic_lod_tris", False)),
             "max_lod_ratio": rules.get("max_lod_ratio", common.get("max_lod_ratio")),
+            "max_bounds_drift_m": rules.get("max_lod_bounds_drift_m", common.get("max_lod_bounds_drift_m")),
             "exclude_patterns": list(rules.get("lod_exclude_patterns", common.get("lod_exclude_patterns", []))),
         },
         "materials": {
@@ -55,6 +56,9 @@ def _qa_contract(common: dict, rules: dict) -> dict:
             "prefix": rules.get("damage_prefix", common.get("damage_prefix")),
             "allowed_lods": rules.get("damage_allowed_lods", common.get("damage_allowed_lods")),
         },
+        "collinearity_checks": list(rules.get("collinearity_checks", [])),
+        "optical_bore_checks": list(rules.get("optical_bore_checks", [])),
+        "articulation_checks": list(rules.get("articulation_checks", [])),
     }
 
 
