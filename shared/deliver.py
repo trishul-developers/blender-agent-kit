@@ -69,6 +69,11 @@ def run(
     detect_normal_y: bool = False,
     no_review: bool = False,
     no_export: bool = False,
+    joint_limits: str | None = None,
+    motion_spec: str | None = None,
+    fixtures: str | None = None,
+    baked_blend: str | None = None,
+    strict_warnings: bool = False,
     continue_on_qa_error: bool = False,
     timeout_sec: int = 600,
     kit_root: Path | None = None,
@@ -82,6 +87,11 @@ def run(
             "error": f"Blend file not found: {blend}",
             "stages": [],
         }
+    baked = Path(baked_blend).expanduser().resolve() if baked_blend else None
+    if baked and (not motion_spec or not baked.is_file()) or fixtures and not joint_limits:
+        return {"status": "error", "failed_stage": "preflight", "stages": [],
+                "error": "--baked-blend requires an existing bake and --motion-spec; --fixtures requires --joint-limits."}
+    asset_blend = str(baked or blend)
 
     output = Path(out_dir).expanduser().resolve()
     output.mkdir(parents=True, exist_ok=True)
@@ -94,7 +104,7 @@ def run(
 
     inspect_stage = _stage(
         "inspect", "shared.scene_inspector", common,
-        blend_file=str(blend), blender_exe=blender_exe, addons=addons,
+        blend_file=asset_blend, blender_exe=blender_exe, addons=addons,
         kit_root=root, timeout_sec=timeout_sec,
     )
     stages.append(inspect_stage)
@@ -104,7 +114,7 @@ def run(
     qa_args = [*common, "--asset-class", asset_class]
     qa_stage = _stage(
         "qa", "shared.qa_checks", qa_args,
-        blend_file=str(blend), blender_exe=blender_exe, addons=addons,
+        blend_file=asset_blend, blender_exe=blender_exe, addons=addons,
         kit_root=root, timeout_sec=timeout_sec,
     )
     qa_passed = bool(qa_stage["result"].get("passed", False))
@@ -172,7 +182,7 @@ def run(
             review_args += ["--reference-fbx", reference_fbx]
         review_stage = _stage(
             "review", "shared.review_shots", review_args,
-            blend_file=str(blend), blender_exe=blender_exe, addons=addons,
+            blend_file=asset_blend, blender_exe=blender_exe, addons=addons,
             kit_root=root, timeout_sec=timeout_sec,
         )
         stages.append(review_stage)
@@ -193,7 +203,7 @@ def run(
                 export_args += ["--project-profile", project_profile]
             export_stage = _stage(
                 "bundle", "shared.bundle_exporter", export_args,
-                blend_file=str(blend), blender_exe=blender_exe, addons=addons,
+                blend_file=asset_blend, blender_exe=blender_exe, addons=addons,
                 kit_root=root, timeout_sec=timeout_sec,
             )
         else:
@@ -211,12 +221,44 @@ def run(
             ]
             export_stage = _stage(
                 "export", "shared.exporter", export_args,
-                blend_file=str(blend), blender_exe=blender_exe, addons=addons,
+                blend_file=asset_blend, blender_exe=blender_exe, addons=addons,
                 kit_root=root, timeout_sec=timeout_sec,
             )
         stages.append(export_stage)
         if export_stage["status"] != "ok":
             return _failed(export_stage["name"], stages, total_started)
+
+    motion_gate = None
+    if joint_limits or motion_spec:
+        motion_args = ["--target", target]
+        _append(motion_args, "--joint-limits", joint_limits)
+        _append(motion_args, "--motion-spec", motion_spec)
+        _append(motion_args, "--fixtures", fixtures)
+        _append(motion_args, "--baked-blend", baked)
+        if strict_warnings:
+            motion_args.append("--strict-warnings")
+        if not no_export and stages:
+            motion_args.append("--require-fbx")
+            export_result = stages[-1].get("result") or {}
+            export_artifact = export_result.get("artifacts", {}).get("export")
+            if export_artifact and str(export_artifact).lower().endswith(".fbx"):
+                _append(motion_args, "--fbx", export_artifact)
+                _append(motion_args, "--fbx-basis", export_result.get("fbx_basis"))
+        motion_stage = _stage(
+            "motion", "shared.motion_verify", motion_args,
+            blend_file=str(blend), blender_exe=blender_exe, addons=addons,
+            kit_root=root, timeout_sec=timeout_sec,
+        )
+        result = motion_stage["result"]
+        motion_passed = result.get("passed") is True and motion_stage["status"] == "ok"
+        motion_gate = {"passed": motion_passed, "first_failure": result.get("first_failure"),
+                       "first_failing_stage": result.get("first_failing_stage")}
+        motion_stage["gate_passed"] = motion_passed
+        if not motion_passed:
+            motion_stage["status"] = "error"
+        stages.append(motion_stage)
+        if motion_stage["status"] != "ok":
+            return {**_failed("motion", stages, total_started), "motion_gate": motion_gate}
 
     total_ms = round((time.perf_counter() - total_started) * 1000.0, 3)
     return {
@@ -228,6 +270,7 @@ def run(
         },
         "duration_ms": total_ms,
         "stages": stages,
+        **({"motion_gate": motion_gate} if motion_gate else {}),
         "artifacts_root": str(output),
         "retry": {
             "recommended_from": "inspect",
@@ -281,6 +324,11 @@ def cli_main(argv: list[str]) -> dict:
     p.add_argument("--detect-normal-y", action="store_true")
     p.add_argument("--no-review", action="store_true")
     p.add_argument("--no-export", action="store_true")
+    p.add_argument("--joint-limits", default=None)
+    p.add_argument("--motion-spec", default=None)
+    p.add_argument("--fixtures", default=None, help="Optional joint-limit fixtures to gate along with motion.")
+    p.add_argument("--baked-blend", default=None, help="Use this bake for QA/export and verify source, bake and fresh import.")
+    p.add_argument("--strict-warnings", action="store_true", help="Promote motion warnings to delivery blockers.")
     p.add_argument("--continue-on-qa-error", action="store_true")
     p.add_argument("--timeout-sec", type=int, default=600)
     ns = p.parse_args(argv)
@@ -309,6 +357,11 @@ def cli_main(argv: list[str]) -> dict:
         detect_normal_y=ns.detect_normal_y,
         no_review=ns.no_review,
         no_export=ns.no_export,
+        joint_limits=ns.joint_limits,
+        motion_spec=ns.motion_spec,
+        fixtures=ns.fixtures,
+        baked_blend=ns.baked_blend,
+        strict_warnings=ns.strict_warnings,
         continue_on_qa_error=ns.continue_on_qa_error,
         timeout_sec=ns.timeout_sec,
     )

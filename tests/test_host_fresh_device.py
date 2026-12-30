@@ -211,7 +211,7 @@ class NewDeviceProfileReuseTests(unittest.TestCase):
     def test_capabilities_reports_release_version_and_profiles(self) -> None:
         payload = build_capabilities(KIT_ROOT)
         self.assertEqual(payload["kit_version"], KIT_VERSION)
-        self.assertEqual(KIT_VERSION, "0.3.0")
+        self.assertEqual(KIT_VERSION, "0.4.0")
         self.assertEqual(
             {row["name"] for row in payload["project_profiles"]},
             {"tactical-equipment", "tactical-vehicle"},

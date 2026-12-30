@@ -182,7 +182,7 @@ General-purpose illustration, concept-art generation, or arbitrary text-to-image
 | `blender-modeling` | Create/refine meshes, props, and modular kits |
 | `blender-uv-baking` | UV0/UV1 workflows and canonical raw PBR baking |
 | `blender-lod-collision` | LOD generation and collision proxies |
-| `blender-rigging-animation` | Rigging, weights, and animation staging |
+| `blender-rigging-animation` | Rigging, animation staging, and opt-in motion verification |
 | `blender-asset-qa` | Production QA and structured evidence |
 | `blender-bundle` | Compound multi-file asset delivery |
 | `blender-batch` | Bounded folder-scale QA/packing/export/delivery with subprocess isolation, safe caching, and measured telemetry |
@@ -225,11 +225,18 @@ python skills/core/blender-core/scripts/run.py pack --target unity --profile urp
 python skills/core/blender-core/scripts/run.py export --blend asset.blend --target unity --profile urp --out build/
 python skills/core/blender-core/scripts/run.py bundle --blend asset.blend --spec bundle.json --target unity --out build/
 python skills/core/blender-core/scripts/run.py review --blend asset.blend --device auto --out review/ 
+python skills/core/blender-core/scripts/run.py motion --blend rig.blend --motion-spec motion.json --fbx rig.fbx
 # Optional public JSON report on any subcommand:
 python skills/core/blender-core/scripts/run.py pack --target unity --profile urp --asset-id Prop01 --material Body --input-dir raw/ --out build/ --result-json build/pack.report.json
 ```
 
 Asset **creation itself is performed by the agent through Blender/Python**, using the modeling and specialist skills. The commands above provide the stable runtime around creation: discovery, inspection, QA, packing, export, bundle delivery, and review evidence.
+
+## Opt-in motion and surface contact
+
+Use `motion` to validate posed and skinned geometry, anatomical limits, motion continuity and a fresh rigged FBX reimport. `deliver --motion-spec motion.json` makes missing required evidence or a failed check block delivery. Static workflows do not run this gate unless opted in. Surface evidence establishes plausible contact, not how weight is distributed; review the motion at normal speed.
+
+See the [motion guide](skills/core/blender-rigging-animation/references/motion-verification.md), [neutral spec](skills/core/blender-rigging-animation/references/motion-check.example.json), and [v0.4.0 notes](RELEASES/v0.4.0.md).
 
 ## Batch processing, caching and measured telemetry
 

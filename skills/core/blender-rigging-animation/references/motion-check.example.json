@@ -1,0 +1,78 @@
+{
+  "schema_version": "1.1",
+  "spec_id": "neutral_contact",
+  "description": "Synthetic pad holds a rigid box, hands it over, then lifts away.",
+  "armature_name": "ExampleRig",
+  "sample_rate_hz": 120,
+  "surface_pairs": [
+    {
+      "id": "pad_on_box",
+      "item": "box",
+      "calibration": "neutral-fit-r1",
+      "subject": {"kind": "mesh", "object": "Pad"},
+      "surface": {
+        "kind": "patch",
+        "track": "box",
+        "vertices_m": [
+          [-0.05, -0.05, 0], [0.05, -0.05, 0], [0.05, 0.05, 0], [-0.05, 0.05, 0],
+          [-0.05, -0.05, 0.1], [0.05, -0.05, 0.1], [0.05, 0.05, 0.1], [-0.05, 0.05, 0.1]
+        ],
+        "triangles": [
+          [0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7],
+          [0, 1, 5], [0, 5, 4], [1, 2, 6], [1, 6, 5],
+          [2, 3, 7], [2, 7, 6], [3, 0, 4], [3, 4, 7]
+        ]
+      },
+      "reference_space": "surface",
+      "penetration": "subject_in_surface"
+    },
+    {
+      "id": "box_on_bench",
+      "item": "box",
+      "calibration": "neutral-fit-r1",
+      "subject": {
+        "kind": "patch",
+        "track": "box",
+        "vertices_m": [[-0.05, -0.05, 0], [0.05, -0.05, 0], [0.05, 0.05, 0], [-0.05, 0.05, 0]],
+        "triangles": [[0, 2, 1], [0, 3, 2]]
+      },
+      "surface": {"kind": "plane", "origin_m": [0, 0, 0], "normal": [0, 0, 1], "tangent": [1, 0, 0]},
+      "reference_space": "surface",
+      "penetration": "plane"
+    }
+  ],
+  "clips": [
+    {
+      "name": "Placement",
+      "type": "one_shot",
+      "frame_start": 1,
+      "frame_end": 4.2,
+      "object_tracks": {
+        "box": [
+          {"time_s": 0, "translation_m": [0, 0, 0], "rotation_xyzw": [0, 0, 0, 1]},
+          {"time_s": 0.13333333333333333, "translation_m": [0, 0, 0], "rotation_xyzw": [0, 0, 0, 1]}
+        ]
+      },
+      "surface_intervals": [
+        {
+          "id": "hold", "pair": "pad_on_box", "phase": "hold", "role": "grip", "frame_start": 1, "frame_end": 2.2,
+          "allowed_motion": {"mode": "locked", "orientation_vertices": [0, 1]},
+          "tolerances": {"max_gap_mm": 2, "max_penetration_mm": 1, "max_drift_mm": 3, "max_twist_deg": 4}
+        },
+        {
+          "id": "receive", "pair": "box_on_bench", "phase": "seat", "role": "transfer", "frame_start": 2, "frame_end": 4.2,
+          "allowed_motion": {"mode": "locked", "orientation_vertices": [0, 1]},
+          "tolerances": {"max_gap_mm": 2, "max_penetration_mm": 1, "max_drift_mm": 3, "max_twist_deg": 4}
+        },
+        {
+          "id": "release", "pair": "pad_on_box", "phase": "withdraw", "role": "release", "frame_start": 2.2, "frame_end": 3
+        },
+        {
+          "id": "clear", "pair": "pad_on_box", "phase": "withdraw", "role": "clearance", "frame_start": 3, "frame_end": 4.2,
+          "tolerances": {"min_clearance_mm": 15, "max_penetration_mm": 1}
+        }
+      ],
+      "transfers": [{"from": "hold", "to": "receive"}]
+    }
+  ]
+}

@@ -28,8 +28,8 @@ COMMANDS = {
         "module": "shared.deliver",
         "mode": "host",
         "skill": "blender-core",
-        "purpose": "Run inspect -> QA gate -> optional pack -> review -> export/bundle with structured stage timings.",
-        "evidence": ["delivery_report", "stage_timings", "qa_gate"],
+        "purpose": "Run inspect -> QA -> optional pack, review, export/bundle and motion gates.",
+        "evidence": ["delivery_report", "stage_timings", "qa_gate", "motion_gate"],
         "host_options": ["blend", "blender", "addons"],
     },
     "doctor": {
@@ -80,6 +80,13 @@ COMMANDS = {
         "skill": "blender-core",
         "purpose": "Render deterministic technical/review evidence from the resolved contract.",
         "evidence": ["review_images", "scene_inventory"],
+    },
+    "motion": {
+        "module": "shared.motion_verify",
+        "mode": "blender",
+        "skill": "blender-rigging-animation",
+        "purpose": "Verify anatomical limits, posed surface contacts, motion continuity and fresh rigged FBX reimport.",
+        "evidence": ["first_failure", "fixtures", "clips", "surface_summary", "baked_report", "fbx_roundtrip", "stage_comparison"],
     },
 }
 

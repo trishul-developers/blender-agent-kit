@@ -597,6 +597,8 @@ def run(
         "inventory": source_inventory,
         "artifacts": {"export": str(export_file), "manifest": str(manifest_path)},
         "roundtrip": roundtrip,
+        **({"fbx_basis": "blender" if not export_cfg.get("use_space_transform", True) and
+            not export_cfg.get("apply_transform_rigged", False) else "file_metadata"} if fmt == "fbx" and is_rigged else {}),
     }
 
 

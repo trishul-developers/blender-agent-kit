@@ -1,0 +1,83 @@
+"""Source-frame sample planning; times are independent of the verification density."""
+from __future__ import annotations
+
+import math
+
+FRAME_EPS = 5e-6
+
+
+def set_frame(scene, frame):
+    whole = math.floor(frame)
+    scene.frame_set(whole, subframe=frame - whole)
+
+
+def scene_fps(scene):
+    return scene.render.fps / scene.render.fps_base
+
+
+def action_keys(obj, action):
+    slot = obj.animation_data.action_slot
+    if slot is None:
+        return []
+    return sorted({
+        float(key.co.x)
+        for layer in action.layers for strip in layer.strips
+        if (bag := strip.channelbag(slot)) is not None
+        for curve in bag.fcurves for key in curve.keyframe_points
+    })
+
+
+def sample_schedule(clip, fps, density, keys, references):
+    lo, hi = clip["frame_start"], clip["frame_end"]
+    step = fps * clip.get("sample_step", 1) / density
+    count = (hi - lo) / step
+    if count > 200_000:
+        raise ValueError(f"Clip {clip['name']!r} exceeds the 200,000-point uniform sample budget")
+    spans = [tuple(span) for c in clip.get("contacts", []) for span in c["loaded_intervals"]]
+    spans += [(c["frame_start"], c["frame_end"]) for c in clip.get("surface_intervals", [])]
+    # Exact declarations win over float32 key times and floating-point grid approximations.
+    planned = sorted({lo, hi, *(v for ab in spans for v in ab)})
+    regular = [lo + i * step for i in range(1, int(count) + 1) if lo + i * step < hi - FRAME_EPS]
+    from bisect import bisect_left, bisect_right
+
+    def distinct(options, priority):
+        for frame in options:
+            i = bisect_left(priority, frame - FRAME_EPS)
+            if i == len(priority) or priority[i] > frame + FRAME_EPS:
+                yield frame
+
+    additional = []
+    for f in distinct(sorted(v for v in references if lo <= v <= hi), planned):
+        if not additional or f - additional[-1] > FRAME_EPS:
+            additional.append(f)
+    planned = sorted(planned + additional)
+    grid = sorted(set(planned + list(distinct(regular, planned))))
+    result = sorted(set(grid + list(distinct((f for f in keys if lo < f < hi), grid))))
+    midpoints = []
+    for a, b in spans:
+        i = bisect_right(result, a)
+        if a < b and (i == len(result) or result[i] >= b):
+            midpoints.append(a + (b - a) / 2)
+    return sorted(set(result + midpoints))
+
+
+def reference_frames(clips):
+    """Find precise comparison boundaries before sampling any actions."""
+    refs = {c["name"]: set() for c in clips}
+    table = {c["name"]: c for c in clips}
+    for c in clips:
+        for key in ("entry_ref", "exit_ref"):
+            ref = c.get(key)
+            if ref and ref["clip"] in refs:
+                refs[ref["clip"]].add(ref["frame"])
+        pm = c.get("prefix_match")
+        if pm:
+            f = pm["interrupt_frame"]
+            refs[c["name"]].add(f)
+            primary = table.get(pm["primary_clip"])
+            if primary:
+                refs[primary["name"]].add(primary["frame_start"] + (f - c["frame_start"]))
+            handoff = pm.get("handoff_clip", c["name"])
+            if handoff in refs:
+                refs[handoff].add(pm.get("handoff_frame", f + 1))
+    return refs

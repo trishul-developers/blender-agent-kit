@@ -33,14 +33,21 @@ def run_host_tests() -> bool:
 
 def run_blender_suite(suite_name: str, blender_exe: str | None = None) -> bool:
     exe = find_blender(blender_exe)
-    module = "tests.test_bpy_core" if suite_name == "core" else "tests.test_target_contract"
-    res = run_blender_module(
-        module_name=module,
-        blender_exe=exe,
-        kit_root=KIT_ROOT,
+    modules = (
+        ["tests.test_bpy_core", "tests.test_bpy_motion", "tests.test_bpy_motion_gates", "tests.test_bpy_surfaces"]
+        if suite_name == "core"
+        else ["tests.test_target_contract"]
     )
-    print(f"[{suite_name}] status={res.get('status')} details={res}")
-    return res.get("status") == "ok"
+    ok = True
+    for module in modules:
+        res = run_blender_module(
+            module_name=module,
+            blender_exe=exe,
+            kit_root=KIT_ROOT,
+        )
+        print(f"[{suite_name}:{module}] status={res.get('status')} details={res}")
+        ok = (res.get("status") == "ok") and ok
+    return ok
 
 
 def main(argv: list[str] | None = None) -> int:

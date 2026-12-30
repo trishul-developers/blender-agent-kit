@@ -1,0 +1,520 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/trishul-developers/blender-agent-kit/schemas/joint-limits.schema.json",
+  "title": "Blender Agent Kit Anatomical Joint Limits Profile",
+  "description": "Declarative, rig-agnostic anatomical joint-limit profile supporting Blender right-handed and Unity left-handed quaternion evaluation.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "profile_id",
+    "units",
+    "coordinate_conversion",
+    "evaluation_rules",
+    "joints"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "profile_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "status": {
+      "type": "string"
+    },
+    "revision": {
+      "type": "string"
+    },
+    "description": {
+      "type": "string"
+    },
+    "units": {
+      "type": "object",
+      "required": [
+        "length",
+        "time",
+        "angle",
+        "angular_velocity"
+      ],
+      "properties": {
+        "length": {
+          "const": "m"
+        },
+        "time": {
+          "const": "s"
+        },
+        "angle": {
+          "const": "deg"
+        },
+        "angular_velocity": {
+          "const": "deg/s"
+        }
+      },
+      "additionalProperties": true
+    },
+    "rig_pin": {
+      "type": "object",
+      "properties": {
+        "armature_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bone_count": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "fittings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "bone_parents": {
+          "type": "object",
+          "additionalProperties": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "rest_lengths_m": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "number",
+            "minimum": 0
+          }
+        },
+        "max_bone_weights": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "source_blend": {
+          "type": "string"
+        },
+        "source_sha256": {
+          "type": "string"
+        },
+        "runtime_asset": {
+          "type": "string"
+        },
+        "runtime_sha256": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    },
+    "coordinate_conversion": {
+      "type": "object",
+      "required": [
+        "blender_handedness",
+        "blender_world_axes",
+        "unity_handedness",
+        "unity_world_axes",
+        "quaternion_order",
+        "world_pos_matrix_C",
+        "bone_local_polar_matrix_S",
+        "bone_local_axial_matrix_negS"
+      ],
+      "properties": {
+        "blender_handedness": {
+          "const": "right_handed"
+        },
+        "blender_world_axes": {
+          "type": "object",
+          "minProperties": 3,
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "unity_handedness": {
+          "const": "left_handed"
+        },
+        "unity_world_axes": {
+          "type": "object",
+          "minProperties": 3,
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "quaternion_order": {
+          "const": "xyzw"
+        },
+        "blender_mathutils_note": {
+          "type": "string"
+        },
+        "world_pos_matrix_C": {
+          "$ref": "#/$defs/mat3x3"
+        },
+        "bone_local_polar_matrix_S": {
+          "$ref": "#/$defs/mat3x3"
+        },
+        "bone_local_axial_matrix_negS": {
+          "$ref": "#/$defs/mat3x3"
+        },
+        "world_rotation_rule": {
+          "type": "string"
+        },
+        "local_rotation_rule": {
+          "type": "string"
+        },
+        "unity_evaluation_equivalence": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    },
+    "evaluation_rules": {
+      "type": "object",
+      "required": [
+        "uncalibrated_policy",
+        "shortest_path_quaternions",
+        "working_breach_severity",
+        "outer_breach_severity"
+      ],
+      "properties": {
+        "uncalibrated_policy": {
+          "enum": [
+            "report_unverified",
+            "error"
+          ]
+        },
+        "shortest_path_quaternions": {
+          "type": "boolean"
+        },
+        "working_breach_severity": {
+          "enum": [
+            "warning",
+            "fail"
+          ]
+        },
+        "outer_breach_severity": {
+          "enum": [
+            "warning",
+            "fail"
+          ]
+        },
+        "hinge_from_straight_rule": {
+          "type": "string"
+        },
+        "swing_twist_y_rule": {
+          "type": "string"
+        },
+        "coupled_ellipse_rule": {
+          "type": "string"
+        },
+        "pose_specific_checks_separate": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": true
+    },
+    "bone_index_map": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object"
+      }
+    },
+    "joints": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "$ref": "#/$defs/joint_definition"
+      }
+    }
+  },
+  "$defs": {
+    "vec3": {
+      "type": "array",
+      "items": {
+        "type": "number"
+      },
+      "minItems": 3,
+      "maxItems": 3
+    },
+    "quat_xyzw": {
+      "type": "array",
+      "items": {
+        "type": "number"
+      },
+      "minItems": 4,
+      "maxItems": 4
+    },
+    "mat3x3": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": {
+        "type": "array",
+        "minItems": 3,
+        "maxItems": 3,
+        "items": {
+          "type": "number"
+        }
+      }
+    },
+    "range2": {
+      "type": "array",
+      "items": {
+        "type": "number"
+      },
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "axis_spec": {
+      "type": "object",
+      "required": [
+        "name",
+        "component",
+        "working_range_deg",
+        "outer_bound_deg"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "positive_meaning": {
+          "type": "string"
+        },
+        "negative_meaning": {
+          "type": "string"
+        },
+        "component": {
+          "enum": [
+            "swing_x",
+            "swing_z",
+            "twist_y",
+            "twist_y_distributed",
+            "swing_cone"
+          ]
+        },
+        "sign": {
+          "type": "number"
+        },
+        "axis_blender": {
+          "$ref": "#/$defs/vec3"
+        },
+        "axis_unity": {
+          "$ref": "#/$defs/vec3"
+        },
+        "working_range_deg": {
+          "$ref": "#/$defs/range2"
+        },
+        "outer_bound_deg": {
+          "$ref": "#/$defs/range2"
+        }
+      },
+      "additionalProperties": true
+    },
+    "semi_axes": {
+      "type": "object",
+      "required": [
+        "a_neg",
+        "a_pos",
+        "b_neg",
+        "b_pos"
+      ],
+      "properties": {
+        "a_neg": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "a_pos": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "b_neg": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "b_pos": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "coupled_envelope": {
+      "type": "object",
+      "required": [
+        "type",
+        "axis_a",
+        "axis_b",
+        "working_semi_axes_deg",
+        "outer_semi_axes_deg"
+      ],
+      "properties": {
+        "type": {
+          "const": "elliptic_2d"
+        },
+        "axis_a": {
+          "type": "string",
+          "minLength": 1
+        },
+        "axis_b": {
+          "type": "string",
+          "minLength": 1
+        },
+        "working_semi_axes_deg": {
+          "$ref": "#/$defs/semi_axes"
+        },
+        "outer_semi_axes_deg": {
+          "$ref": "#/$defs/semi_axes"
+        },
+        "formula": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    },
+    "joint_definition": {
+      "type": "object",
+      "required": [
+        "measure_type",
+        "calibration_status"
+      ],
+      "properties": {
+        "side": {
+          "enum": [
+            "L",
+            "R",
+            "C"
+          ]
+        },
+        "mirror_pair": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "parent_bone": {
+          "type": "string"
+        },
+        "rig_parent_bone": {
+          "type": "string"
+        },
+        "child_bone": {
+          "type": "string"
+        },
+        "twist_bones": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "chain_bones": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "recommended_split_ratio": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": 0
+          }
+        },
+        "chest_reference_bone": {
+          "type": "string"
+        },
+        "measure_type": {
+          "enum": [
+            "hinge_from_straight",
+            "swing_twist_y",
+            "swing_twist_distributed",
+            "distributed_twist_y",
+            "swing_twist_coupled_ellipse"
+          ]
+        },
+        "neutral_mode": {
+          "enum": [
+            "bind_pose",
+            "straight_limb",
+            "explicit_quat"
+          ]
+        },
+        "neutral_quat_blender_xyzw": {
+          "$ref": "#/$defs/quat_xyzw"
+        },
+        "neutral_quat_unity_xyzw": {
+          "$ref": "#/$defs/quat_xyzw"
+        },
+        "bind_pose_flexion_deg": {
+          "type": "number"
+        },
+        "calibration_status": {
+          "enum": [
+            "calibrated",
+            "uncalibrated",
+            "draft",
+            "provisional"
+          ]
+        },
+        "biomechanical_source": {
+          "type": "string"
+        },
+        "pose_dependencies": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "object"
+            ]
+          }
+        },
+        "axes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/axis_spec"
+          }
+        },
+        "coupled_envelope": {
+          "$ref": "#/$defs/coupled_envelope"
+        },
+        "swing_cone_deg": {
+          "type": "object",
+          "required": [
+            "working_max_deg",
+            "outer_max_deg"
+          ],
+          "properties": {
+            "working_max_deg": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "outer_max_deg": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          },
+          "additionalProperties": false
+        },
+        "max_single_segment_twist_deg": {
+          "type": "object",
+          "required": [
+            "working",
+            "outer"
+          ],
+          "properties": {
+            "working": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "outer": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": true
+    }
+  },
+  "additionalProperties": true
+}

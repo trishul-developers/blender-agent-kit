@@ -1,0 +1,726 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/trishul-developers/blender-agent-kit/schemas/motion-check.schema.json",
+  "title": "Blender Agent Kit Motion Verification Specification",
+  "description": "Declarative anatomical, surface-contact, continuity, and rigged FBX checks. Frames use the source scene clock; sample_rate_hz sets sampling density.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "spec_id",
+    "clips"
+  ],
+  "properties": {
+    "schema_version": {
+      "enum": ["1.0", "1.1"]
+    },
+    "spec_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "description": {
+      "type": "string"
+    },
+    "armature_name": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "sample_rate_hz": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "surface_z": {
+      "type": "number"
+    },
+    "defaults": {
+      "$ref": "#/$defs/tolerances"
+    },
+    "contacts": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/contact_definition"
+      }
+    },
+    "surface_pairs": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/surface_pair"}
+    },
+    "segments": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/segment_definition"
+      }
+    },
+    "intended_impacts": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/intended_impact"
+      }
+    },
+    "joint_limits_checks": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "requested_joints": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": true
+    },
+    "fbx_roundtrip": {
+      "$ref": "#/$defs/fbx_roundtrip"
+    },
+    "clips": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/clip_spec"
+      }
+    }
+  },
+  "$defs": {
+    "vec3": {
+      "type": "array",
+      "items": {
+        "type": "number"
+      },
+      "minItems": 3,
+      "maxItems": 3
+    },
+    "frame_span": {
+      "type": "array",
+      "items": {
+        "type": "number"
+      },
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "name": {"type": "string", "minLength": 1},
+    "nonnegative": {"type": "number", "minimum": 0},
+    "vertex_id": {"type": "integer", "minimum": 0},
+    "triangle": {
+      "type": "array", "minItems": 3, "maxItems": 3, "uniqueItems": true,
+      "items": {"$ref": "#/$defs/vertex_id"}
+    },
+    "mesh_surface": {
+      "type": "object", "required": ["kind", "object"], "additionalProperties": false,
+      "properties": {
+        "kind": {"const": "mesh"},
+        "object": {"$ref": "#/$defs/name"},
+        "reimport_object": {"$ref": "#/$defs/name"},
+        "vertex_group": {"$ref": "#/$defs/name"},
+        "vertex_indices": {"type": "array", "minItems": 3, "uniqueItems": true, "items": {"$ref": "#/$defs/vertex_id"}},
+        "topology_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "reimport_topology_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "rest_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "reimport_rest_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+      }
+    },
+    "patch_surface": {
+      "type": "object", "required": ["kind", "vertices_m", "triangles"], "additionalProperties": false,
+      "properties": {
+        "kind": {"const": "patch"},
+        "object": {"$ref": "#/$defs/name"},
+        "reimport_object": {"$ref": "#/$defs/name"},
+        "track": {"$ref": "#/$defs/name"},
+        "vertices_m": {"type": "array", "minItems": 3, "items": {"$ref": "#/$defs/vec3"}},
+        "triangles": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/triangle"}}
+      }
+    },
+    "plane_surface": {
+      "type": "object", "required": ["kind", "origin_m", "normal", "tangent"], "additionalProperties": false,
+      "properties": {
+        "kind": {"const": "plane"},
+        "object": {"$ref": "#/$defs/name"},
+        "reimport_object": {"$ref": "#/$defs/name"},
+        "track": {"$ref": "#/$defs/name"},
+        "origin_m": {"$ref": "#/$defs/vec3"},
+        "normal": {"$ref": "#/$defs/vec3"},
+        "tangent": {"$ref": "#/$defs/vec3"}
+      }
+    },
+    "finite_surface": {"oneOf": [{"$ref": "#/$defs/mesh_surface"}, {"$ref": "#/$defs/patch_surface"}]},
+    "geometry": {"oneOf": [{"$ref": "#/$defs/mesh_surface"}, {"$ref": "#/$defs/patch_surface"}, {"$ref": "#/$defs/plane_surface"}]},
+    "surface_pair": {
+      "type": "object",
+      "required": ["id", "calibration", "subject", "surface", "reference_space", "penetration"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/$defs/name"},
+        "item": {"$ref": "#/$defs/name", "description": "Logical supported item identity, shared by donor and receiver in a handover."},
+        "calibration": {"$ref": "#/$defs/name"},
+        "subject": {"$ref": "#/$defs/finite_surface"},
+        "surface": {"$ref": "#/$defs/geometry"},
+        "reimport_subject": {"$ref": "#/$defs/finite_surface"},
+        "reimport_surface": {"$ref": "#/$defs/geometry"},
+        "penetration_subject": {"$ref": "#/$defs/finite_surface"},
+        "penetration_surface": {"$ref": "#/$defs/finite_surface"},
+        "reference_space": {"enum": ["surface", "world"]},
+        "penetration": {"enum": ["plane", "both", "subject_in_surface", "surface_in_subject"]}
+      }
+    },
+    "surface_interval": {
+      "type": "object",
+      "required": ["id", "pair", "role", "phase", "frame_start", "frame_end"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/$defs/name"},
+        "pair": {"$ref": "#/$defs/name"},
+        "role": {"enum": ["grip", "support", "clearance", "transfer", "release", "flight"]},
+        "phase": {"$ref": "#/$defs/name"},
+        "frame_start": {"type": "number"},
+        "frame_end": {"type": "number"},
+        "required": {"type": "boolean", "default": true},
+        "allowed_motion": {
+          "type": "object", "required": ["mode"], "additionalProperties": false,
+          "properties": {
+            "mode": {"enum": ["locked", "pivot", "roll"]},
+            "anchor_vertex": {"$ref": "#/$defs/vertex_id"},
+            "orientation_vertices": {"type": "array", "minItems": 2, "maxItems": 2, "uniqueItems": true, "items": {"$ref": "#/$defs/vertex_id"}}
+          }
+        },
+        "tolerances": {
+          "type": "object", "additionalProperties": false,
+          "properties": {
+            "max_gap_mm": {"$ref": "#/$defs/nonnegative"},
+            "max_penetration_mm": {"$ref": "#/$defs/nonnegative"},
+            "max_drift_mm": {"$ref": "#/$defs/nonnegative"},
+            "max_twist_deg": {"$ref": "#/$defs/nonnegative"},
+            "min_clearance_mm": {"$ref": "#/$defs/nonnegative"}
+          }
+        }
+      }
+    },
+    "object_track_key": {
+      "type": "object", "required": ["time_s", "translation_m", "rotation_xyzw"], "additionalProperties": false,
+      "properties": {
+        "time_s": {"$ref": "#/$defs/nonnegative"},
+        "translation_m": {"$ref": "#/$defs/vec3"},
+        "rotation_xyzw": {"type": "array", "minItems": 4, "maxItems": 4, "items": {"type": "number"}}
+      }
+    },
+    "transfer": {
+      "type": "object", "required": ["from", "to"], "additionalProperties": false,
+      "properties": {
+        "from": {"$ref": "#/$defs/name"},
+        "to": {"$ref": "#/$defs/name"}
+      }
+    },
+    "tolerances": {
+      "type": "object",
+      "properties": {
+        "max_linear_velocity_m_s": {"$ref": "#/$defs/nonnegative"},
+        "max_linear_velocity_step_m_s": {"$ref": "#/$defs/nonnegative"},
+        "review_linear_velocity_m_s": {"$ref": "#/$defs/nonnegative"},
+        "max_wrap_linear_vel_m_s": {"$ref": "#/$defs/nonnegative"},
+        "max_slip_mm": {
+          "type": "number",
+          "minimum": 0
+        },
+        "max_float_mm": {
+          "type": "number",
+          "minimum": 0
+        },
+        "max_penetration_mm": {
+          "type": "number",
+          "minimum": 0
+        },
+        "allow_roll_z_mm": {
+          "type": "number",
+          "minimum": 0
+        },
+        "max_segment_length_err_mm": {
+          "type": "number",
+          "minimum": 0
+        },
+        "max_angular_velocity_deg_s": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "max_angular_accel_step_deg_s": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "max_wrap_pose_deg": {
+          "type": "number",
+          "minimum": 0
+        },
+        "max_wrap_vel_deg_s": {
+          "type": "number",
+          "minimum": 0
+        },
+        "max_wrap_contact_mm": {
+          "type": "number",
+          "minimum": 0
+        },
+        "max_entry_pose_deg": {
+          "type": "number",
+          "minimum": 0
+        },
+        "max_exit_pose_deg": {
+          "type": "number",
+          "minimum": 0
+        },
+        "max_prefix_pose_deg": {
+          "type": "number",
+          "minimum": 0
+        },
+        "max_handoff_pose_deg": {
+          "type": "number",
+          "minimum": 0
+        },
+        "max_roundtrip_err_mm": {
+          "type": "number",
+          "minimum": 0
+        },
+        "max_roundtrip_angle_deg": {
+          "type": "number",
+          "minimum": 0
+        },
+        "max_rest_pos_diff_mm": {
+          "type": "number",
+          "minimum": 0
+        },
+        "min_non_frozen_motion_mm": {
+          "type": "number",
+          "minimum": 0
+        },
+        "min_non_frozen_angle_deg": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "contact_definition": {
+      "type": "object",
+      "required": [
+        "id",
+        "source_type"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source_type": {
+          "enum": [
+            "bone",
+            "mesh_vertex_group"
+          ]
+        },
+        "bone": {
+          "type": "string"
+        },
+        "bone_point": {
+          "enum": [
+            "head",
+            "tail",
+            "midpoint"
+          ]
+        },
+        "mesh_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "vertex_group": {
+          "type": "string"
+        },
+        "sample_mode": {
+          "enum": [
+            "centroid",
+            "lowest_z"
+          ]
+        },
+        "z_offset_m": {
+          "type": "number"
+        },
+        "allow_pivot": {
+          "type": "boolean"
+        },
+        "pivot_point_bone": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "allow_roll_z_mm": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": true
+    },
+    "contact_interval": {
+      "type": "object",
+      "required": [
+        "contact_id",
+        "loaded_intervals"
+      ],
+      "properties": {
+        "contact_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "phase": {
+          "type": "string"
+        },
+        "loaded_intervals": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/frame_span"
+          }
+        },
+        "required": {"type": "boolean", "default": true},
+        "surface_z": {
+          "type": "number"
+        },
+        "allow_pivot": {
+          "type": "boolean"
+        },
+        "pivot_point_bone": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "allow_roll_z_mm": {
+          "type": "number",
+          "minimum": 0
+        },
+        "max_slip_mm": {
+          "type": "number",
+          "minimum": 0
+        },
+        "max_float_mm": {
+          "type": "number",
+          "minimum": 0
+        },
+        "max_penetration_mm": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": true
+    },
+    "segment_definition": {
+      "type": "object",
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "bone": {
+          "type": "string"
+        },
+        "start_bone": {
+          "type": "string"
+        },
+        "end_bone": {
+          "type": "string"
+        },
+        "max_length_err_mm": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "intended_impact": {
+      "type": "object",
+      "required": [
+        "start_frame",
+        "end_frame"
+      ],
+      "properties": {
+        "clip": {
+          "type": "string"
+        },
+        "start_frame": {
+          "type": "number"
+        },
+        "end_frame": {
+          "type": "number"
+        },
+        "bones": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    },
+    "pose_ref": {
+      "type": "object",
+      "required": [
+        "clip",
+        "frame"
+      ],
+      "properties": {
+        "clip": {
+          "type": "string",
+          "minLength": 1
+        },
+        "frame": {
+          "type": "number"
+        },
+        "max_pose_deg": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "prefix_match": {
+      "type": "object",
+      "required": [
+        "primary_clip",
+        "interrupt_frame"
+      ],
+      "properties": {
+        "primary_clip": {
+          "type": "string",
+          "minLength": 1
+        },
+        "interrupt_frame": {
+          "type": "number"
+        },
+        "max_prefix_pose_deg": {
+          "type": "number",
+          "minimum": 0
+        },
+        "max_handoff_pose_deg": {
+          "type": "number",
+          "minimum": 0
+        },
+        "handoff_clip": {
+          "type": "string"
+        },
+        "handoff_frame": {
+          "type": "number"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fbx_roundtrip": {
+      "type": "object",
+      "properties": {
+        "expected_takes": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/frame_span"
+          }
+        },
+        "armature_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "expected_bone_count": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "expected_fittings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "max_bone_weights": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "check_bones": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "max_roundtrip_err_mm": {
+          "type": "number",
+          "minimum": 0
+        },
+        "max_roundtrip_angle_deg": {
+          "type": "number",
+          "minimum": 0
+        },
+        "max_rest_pos_diff_mm": {
+          "type": "number",
+          "minimum": 0
+        },
+        "min_non_frozen_motion_mm": {
+          "type": "number",
+          "minimum": 0
+        },
+        "min_non_frozen_angle_deg": {
+          "type": "number",
+          "minimum": 0
+        },
+        "allow_unexpected_actions": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true
+    },
+    "clip_spec": {
+      "type": "object",
+      "required": [
+        "name",
+        "type",
+        "frame_start",
+        "frame_end"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "action_name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "phase": {
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "loop",
+            "one_shot"
+          ]
+        },
+        "frame_start": {
+          "type": "number"
+        },
+        "frame_end": {
+          "type": "number"
+        },
+        "sample_step": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "sample_rate_hz": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "surface_z": {
+          "type": "number"
+        },
+        "root_bone": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "travel_m": {
+          "$ref": "#/$defs/vec3"
+        },
+        "infer_root_travel": {
+          "type": "boolean"
+        },
+        "turn_deg": {
+          "type": "number"
+        },
+        "infer_root_turn": {
+          "type": "boolean"
+        },
+        "contacts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/contact_interval"
+          }
+        },
+        "surface_intervals": {
+          "type": "array", "items": {"$ref": "#/$defs/surface_interval"}
+        },
+        "transfers": {
+          "type": "array", "items": {"$ref": "#/$defs/transfer"}
+        },
+        "object_tracks": {
+          "type": "object",
+          "additionalProperties": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/object_track_key"}}
+        },
+        "object_actions": {
+          "type": "object", "additionalProperties": {"$ref": "#/$defs/name"}
+        },
+        "reimport_object_actions": {
+          "type": "object", "additionalProperties": {"$ref": "#/$defs/name"}
+        },
+        "intended_impacts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/intended_impact"
+          }
+        },
+        "tolerances": {
+          "$ref": "#/$defs/tolerances"
+        },
+        "entry_ref": {
+          "$ref": "#/$defs/pose_ref"
+        },
+        "exit_ref": {
+          "$ref": "#/$defs/pose_ref"
+        },
+        "prefix_match": {
+          "$ref": "#/$defs/prefix_match"
+        },
+        "requested_joints": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
+        },
+        "motion_bones": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
+        },
+        "linear_motion_bones": {
+          "type": "array", "minItems": 1, "items": {"$ref": "#/$defs/name"}
+        },
+        "require_non_frozen": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true
+    }
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"schema_version": {"const": "1.0"}}},
+      "then": {
+        "properties": {
+          "surface_pairs": false,
+          "clips": {"items": {"properties": {
+            "surface_intervals": false, "transfers": false, "object_tracks": false,
+            "object_actions": false, "reimport_object_actions": false
+          }}}
+        }
+      }
+    }
+  ],
+  "additionalProperties": true
+}

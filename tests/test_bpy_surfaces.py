@@ -1,0 +1,329 @@
+"""Synthetic posed, baked and reimported surface-contact integration cases."""
+from __future__ import annotations
+
+import copy
+import json
+import math
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+from shared import motion_verify as mv
+from shared.motion_surfaces import mesh_topology_sha256
+
+ROOT = Path(__file__).resolve().parents[1]
+EXAMPLE = ROOT / "skills/core/blender-rigging-animation/references/motion-check.example.json"
+RUN = ROOT / "skills/core/blender-core/scripts/run.py"
+
+
+def _write(path, spec):
+    path.write_text(json.dumps(spec), encoding="utf-8")
+    return str(path)
+
+
+def _scene(points, faces, poses, *, name="Placement", fps=24, uniform=1.0):
+    import bpy
+    from mathutils import Quaternion
+
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    scene.render.fps = fps
+    data = bpy.data.armatures.new("ExampleSkeleton")
+    rig = bpy.data.objects.new("ExampleRig", data)
+    scene.collection.objects.link(rig)
+    bpy.context.view_layer.objects.active = rig
+    rig.select_set(True)
+    bpy.ops.object.mode_set(mode="EDIT")
+    bone = data.edit_bones.new("driver")
+    bone.head, bone.tail = (0, 0, 0), (0, 1, 0)
+    bpy.ops.object.mode_set(mode="OBJECT")
+    rig.scale = (uniform,) * 3
+    pb = rig.pose.bones["driver"]
+    pb.rotation_mode = "QUATERNION"
+    for frame, position, axis, radians in poses:
+        pb.location = position
+        pb.rotation_quaternion = Quaternion(axis, radians)
+        pb.keyframe_insert("location", frame=frame)
+        pb.keyframe_insert("rotation_quaternion", frame=frame)
+    act = rig.animation_data.action
+    act.name = name
+    for curve in act.layers[0].strips[0].channelbag(rig.animation_data.action_slot).fcurves:
+        for key in curve.keyframe_points:
+            key.interpolation = "LINEAR"
+    mesh = bpy.data.meshes.new("PadMesh")
+    mesh.from_pydata(points, [], faces)
+    for p in mesh.polygons:
+        p.use_smooth = True
+    mesh.uv_layers.new(name="UVMap")
+    pad = bpy.data.objects.new("Pad", mesh)
+    scene.collection.objects.link(pad)
+    vg = pad.vertex_groups.new(name="driver")
+    vg.add(list(range(len(points))), 1.0, "REPLACE")
+    mod = pad.modifiers.new("Skin", "ARMATURE")
+    mod.object = rig
+    pad.parent = rig
+    return scene, rig, pad
+
+
+def _pose(frame, p=(0, 0, 0), axis=(0, 0, 1), angle=0):
+    return frame, p, axis, angle
+
+
+def _example_scene(*, integer=False):
+    start, held, release, end = (1, 2, 3, 5) if integer else (1, 2.2, 3, 4.2)
+    return _scene(
+        [(-.02, -.02, .1), (.02, -.02, .1), (0, .02, .1)], [(0, 1, 2)],
+        [_pose(start), _pose(held), _pose(release, (0, 0, .02)), _pose(end, (0, 0, .02))],
+    )
+
+
+def _example(integer=False):
+    spec = json.loads(EXAMPLE.read_text(encoding="utf-8"))
+    # Release speed is measured independently of the surface outcome.
+    if integer:
+        clip = spec["clips"][0]
+        clip["frame_end"] = 5
+        clip["surface_intervals"][0]["frame_end"] = 2
+        clip["surface_intervals"][1]["frame_end"] = 5
+        clip["surface_intervals"][2]["frame_start"] = 2
+        clip["surface_intervals"][3]["frame_end"] = 5
+        clip["object_tracks"]["box"][-1]["time_s"] = 4 / 24
+    return spec
+
+
+def _evaluate(path, spec, **kwargs):
+    return mv.run(motion_spec=_write(path, spec), **kwargs)
+
+
+def _interval(report, name):
+    return report["clips"]["Placement"]["surface_intervals"][name]
+
+
+def _bench_spec(t0=1, t1=3, mode="locked"):
+    spec = _example()
+    spec["surface_pairs"] = [spec["surface_pairs"][1]]
+    pair = spec["surface_pairs"][0]
+    pair["id"] = "pad_on_plane"
+    pair["subject"] = {"kind": "mesh", "object": "Pad"}
+    interval = {"id": "plant", "pair": "pad_on_plane", "phase": "plant", "role": "support",
+                "frame_start": t0, "frame_end": t1,
+                "allowed_motion": {"mode": mode, "orientation_vertices": [0, 1]},
+                "tolerances": {"max_gap_mm": 2, "max_penetration_mm": 1, "max_drift_mm": 3, "max_twist_deg": 4}}
+    spec["clips"] = [{"name": "Placement", "type": "one_shot", "frame_start": t0, "frame_end": t1,
+                      "surface_intervals": [interval]}]
+    return spec, pair, interval
+
+
+def _hollow_ring():
+    """Watertight material around an open through bore; no artificial caps."""
+    vertices = []
+    for z, r in ((-.04, .10), (-.04, .04), (.04, .10), (.04, .04)):
+        vertices.extend([[-r, -r, z], [r, -r, z], [r, r, z], [-r, r, z]])
+    faces = []
+    for i in range(4):
+        j = (i + 1) % 4
+        for a, b, c, d in ((i,j,j+8,i+8), (i+4,i+12,j+12,j+4), (i+8,j+8,j+12,i+12), (i,i+4,j+4,j)):
+            faces.extend([[a, b, c], [a, c, d]])
+    return {"kind": "patch", "vertices_m": vertices, "triangles": faces}
+
+
+def _cli(args, artifact):
+    import bpy
+
+    # The embedded interpreter is not an ordinary Blender-side Python executable.
+    import shutil
+    host = shutil.which("python3") or sys.executable
+    cmd = [host, str(RUN), *args, "--blender", bpy.app.binary_path, "--result-json", str(artifact)]
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+    assert artifact.is_file(), (proc.returncode, proc.stderr, proc.stdout[-3000:])
+    return proc.returncode, json.loads(artifact.read_text(encoding="utf-8"))
+
+
+def _export(path, rig):
+    import bpy
+
+    bpy.ops.object.select_all(action="SELECT")
+    bpy.context.view_layer.objects.active = rig
+    bpy.ops.export_scene.fbx(filepath=str(path), use_selection=True, add_leaf_bones=False, bake_anim=True,
+                            bake_anim_use_nla_strips=True, bake_anim_use_all_actions=False,
+                            bake_anim_simplify_factor=0, axis_forward="-Z", axis_up="Y")
+
+
+def run():
+    import bpy
+
+    passed = 0
+    with tempfile.TemporaryDirectory(prefix="bak_surfaces_") as temp:
+        path = Path(temp)
+        doc = path / "motion.json"
+        scene, rig, pad = _example_scene()
+        spec = _example()
+        good = _evaluate(doc, spec)
+        assert good["passed"], good
+        assert _interval(good, "hold")["status"] == "pass", good
+        assert abs(_interval(good, "clear")["worst"]["gap_mm"]["measured"] - 20) < 0.001
+        assert _interval(good, "release")["status"] == "exempt" and good["clips"]["Placement"]["transfers"][0]["status"] == "pass"
+        assert good["clips"]["Placement"]["duration_s"] == round(3.2 / 24, 9)
+        passed += 1
+
+        for v in pad.data.vertices:
+            v.co.z += .035
+        pad.data.update()
+        detached = _evaluate(doc, spec)
+        assert not detached["passed"] and detached["first_failure"]["code"] == "surface_gap", detached
+        assert _interval(detached, "hold")["worst"]["gap_mm"]["measured"] > 34.99, detached
+        for v in pad.data.vertices:
+            v.co.z -= .035
+        pad.data.vertices[0].co.z -= .02
+        pad.data.update()
+        embedded = _evaluate(doc, spec)
+        assert not embedded["passed"] and embedded["first_failure"]["code"] == "surface_penetration", embedded
+        hold = _interval(embedded, "hold")
+        assert hold["worst"]["gap_mm"]["measured"] < 0.001 and hold["worst"]["penetration_mm"]["measured"] > 19.99
+        passed += 1
+
+        _example_scene()
+        missing = copy.deepcopy(spec)
+        del missing["clips"][0]["object_tracks"]["box"]
+        bad = _evaluate(doc, missing)
+        assert not bad["passed"] and bad["first_failure"]["code"] == "missing_surface_track", bad
+        for interval in missing["clips"][0]["surface_intervals"]:
+            interval["required"] = False
+        missing["clips"][0].pop("transfers")
+        optional = _evaluate(doc, missing, strict_warnings=True)
+        assert optional["passed"] and optional["unverified"] and not optional["warnings"], optional
+        open_shell = copy.deepcopy(spec)
+        open_shell["surface_pairs"][0]["surface"]["triangles"] = [[4, 5, 6], [4, 6, 7]]
+        bad = _evaluate(doc, open_shell)
+        assert not bad["passed"] and bad["first_failure"]["code"] == "unreliable_signed_depth", bad
+        passed += 1
+
+        _scene([(-.015, -.015, 0), (.015, -.015, 0), (0, .015, 0)], [(0, 1, 2)], [_pose(1), _pose(3)])
+        bore, pair, rule = _bench_spec()
+        pair.update(surface=_hollow_ring(), penetration="subject_in_surface")
+        del rule["allowed_motion"]
+        rule.update(role="clearance", tolerances={"min_clearance_mm": 20, "max_penetration_mm": 1})
+        cavity = _evaluate(doc, bore)
+        assert cavity["passed"] and _interval(cavity, "plant")["worst"]["gap_mm"]["measured"] > 24.99, cavity["first_failure"]
+        passed += 1
+
+        # Receiver loses contact only during an abbreviated/redirected take.
+        _example_scene()
+        interrupted = copy.deepcopy(spec)
+        interrupted["surface_pairs"][1]["surface"]["origin_m"][2] = -.04
+        interrupted["clips"][0]["surface_intervals"][1].update(phase="interrupted_transfer", frame_end=2.2)
+        bad = _evaluate(doc, interrupted)
+        assert not bad["passed"] and bad["first_failure"]["target"] == "box_on_bench", bad
+        assert _interval(bad, "hold")["status"] == "pass" and _interval(bad, "receive")["status"] == "fail", bad
+        passed += 1
+
+        # A different required support stays unverified or fails; a planted toe cannot clear it.
+        scene, rig, toe = _scene([(0, 0, 0), (.05, 0, 0), (0, .04, 0)], [(0, 1, 2)], [_pose(1), _pose(3)])
+        knee = toe.copy()
+        knee.name, knee.location.z = "KneePad", .03
+        scene.collection.objects.link(knee)
+        separate, pair, rule = _bench_spec()
+        separate["surface_pairs"].append({**pair, "id": "knee_on_plane", "subject": {"kind": "mesh", "object": knee.name}})
+        separate["clips"][0]["surface_intervals"].append({**rule, "id": "knee", "pair": "knee_on_plane"})
+        bad = _evaluate(doc, separate)
+        assert _interval(bad, "plant")["status"] == "pass" and bad["first_failure"]["target"] == "knee_on_plane", bad
+        stale = copy.deepcopy(separate)
+        mapping = stale["surface_pairs"][0]["subject"]
+        mapping.update(vertex_indices=[0, 1, 2], topology_sha256="0" * 64)
+        bad = _evaluate(doc, stale)
+        assert any(row["code"] == "stale_surface_mapping" for row in bad["unverified"])
+        mapping["topology_sha256"] = mesh_topology_sha256(toe.data)
+        stale["clips"][0]["surface_intervals"].pop()
+        assert _evaluate(doc, stale)["passed"]
+        passed += 1
+
+        for translation, mode, expect in ((.05, "locked", "surface_drift"), (0, "locked", "surface_twist"),
+                                           (0, "pivot", None), (.05, "pivot", "surface_drift")):
+            _scene([(0, 0, 0), (.05, 0, 0), (0, .03, 0)], [(0, 1, 2)],
+                   [_pose(1), _pose(3, (translation, 0, 0), angle=math.radians(20))])
+            pivot, _, rule = _bench_spec(mode=mode)
+            if mode == "pivot":
+                rule["allowed_motion"]["anchor_vertex"] = 0
+                rule["tolerances"]["max_twist_deg"] = 22
+            elif translation:
+                rule["tolerances"]["max_twist_deg"] = 22
+            out = _evaluate(doc, pivot)
+            assert (out["first_failure"] or {}).get("code") == expect and out["passed"] == (expect is None), out
+        passed += 1
+
+        # A faceted wheel rolls around Y on Z=0 with matched arc travel.
+        radius, n, turn = .05, 64, math.pi / 4
+        wheel = [(radius * math.sin(i * math.tau / n), y, radius * (1 - math.cos(i * math.tau / n)))
+                 for i in range(n) for y in (-.01, .01)]
+        faces = [(2*i, 2*i+1, 2*((i+1) % n)+1, 2*((i+1) % n)) for i in range(n)]
+        # The rotation center is the geometry center; a translated bone-space mesh achieves this pivot.
+        relative = [(x, y, z - radius) for x, y, z in wheel]
+        for travel, expected in ((radius * turn, True), (0, False)):
+            _scene(relative, faces,
+                   [_pose(1, (0, 0, radius)), _pose(13, (travel, 0, radius), axis=(0, 1, 0), angle=turn)])
+            roll, _, rule = _bench_spec(1, 13, "roll")
+            out = _evaluate(doc, roll)
+            assert out["passed"] == expected, out
+            if not expected:
+                assert out["first_failure"]["code"] == "surface_drift", out
+        passed += 1
+
+        # Rigid frame moves and rotates while the loaded patch stays on a sloped plane.
+        _example_scene()
+        moving, pair, _ = _bench_spec()
+        pair["subject"] = {"kind": "patch", "track": "lift", "vertices_m": [[0,0,0],[.03,0,0],[0,.03,0]],
+                           "triangles": [[0,1,2]]}
+        pair["surface"]["track"] = "lift"
+        moving["clips"][0]["object_tracks"] = {"lift": [
+            {"time_s": 0, "translation_m": [0,0,0], "rotation_xyzw": [0, 0, 0, 1]},
+            {"time_s": 2/24, "translation_m": [.15,.08,.1], "rotation_xyzw": [0, .2588190451, 0, .9659258263]},
+        ]}
+        good = _evaluate(doc, moving)
+        assert good["passed"], good
+        pair["reference_space"] = "world"
+        bad = _evaluate(doc, moving)
+        assert not bad["passed"] and bad["first_failure"]["code"] == "surface_drift", bad
+        passed += 1
+
+        # Source via CLI, then fresh FBX import. Only the export contains the defective pad.
+        _, rig, pad = _example_scene(integer=True)
+        spec_rt = _example(integer=True)
+        blend, bake = path / "placement.blend", path / "baked.blend"
+        clean_fbx, bad_fbx = path / "good.fbx", path / "bad.fbx"
+        mv.stage_nla_actions_safe(rig, [rig.animation_data.action])
+        bpy.ops.wm.save_as_mainfile(filepath=str(blend))
+        bpy.ops.wm.save_as_mainfile(filepath=str(bake))
+        _export(clean_fbx, rig)
+        for v in pad.data.vertices:
+            v.co.z += .04
+        pad.data.update()
+        _export(bad_fbx, rig)
+        common = ["--blend", str(blend), "--motion-spec", _write(doc, spec_rt), "--baked-blend", str(bake)]
+        rc, control = _cli(["motion", *common, "--fbx", str(clean_fbx)], path / "motion_good.json")
+        assert rc == 0 and control["passed"] and control["fbx_roundtrip"]["passed"], control.get("first_failure")
+        rc, bad = _cli(["motion", *common, "--fbx", str(bad_fbx)], path / "motion_bad.json")
+        assert rc == 1 and not bad["passed"] and bad["source_report"]["passed"] and bad["baked_report"]["passed"], bad
+        assert bad["first_failing_stage"] == "fbx_roundtrip" and bad["first_failure"]["code"] == "surface_gap", bad
+        assert bad["surface_summary"]["Placement"]["pad_on_box"]["first_failing_stage"] == "fbx_roundtrip"
+        passed += 1
+
+        # Deliver executes Blender inspect, QA, export and the motion result gate.
+        args = ["deliver", *common, "--out", str(path / "delivery"), "--no-review",
+                "--asset-class", "open_sheet", "--rig-type", "generic"]
+        rc, delivered = _cli(args, path / "deliver_good.json")
+        assert rc == 0 and delivered["qa_gate"]["passed"] and delivered["motion_gate"]["passed"], delivered.get("motion_gate")
+        assert delivered["stages"][-1]["result"]["fbx_roundtrip"]["passed"], delivered
+        del spec_rt["clips"][0]["object_tracks"]["box"]
+        _write(doc, spec_rt)
+        rc, blocked = _cli(args, path / "deliver_bad.json")
+        assert rc == 1 and blocked["failed_stage"] == "motion" and not blocked["motion_gate"]["passed"], blocked
+        assert blocked["motion_gate"]["first_failure"]["code"] == "missing_surface_track", blocked
+        passed += 1
+        if out := os.environ.get("BAK_SURFACE_TEST_EVIDENCE"):
+            root = Path(out)
+            root.mkdir(parents=True, exist_ok=True)
+            for file in ("motion_good.json", "motion_bad.json", "deliver_good.json", "deliver_bad.json"):
+                (root / file).write_bytes((path / file).read_bytes())
+    return {"status": "ok", "tests_passed": passed}
