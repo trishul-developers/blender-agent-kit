@@ -338,7 +338,20 @@ A downstream scratch-Unity verifier may consume bundle evidence to prove project
 - `stage_nla_actions_safe` handles Blender 5.2 slotted actions (`strip.action_slot` + `use_nla = True`), and `run.py motion --fbx` performs fresh-scene reimport plus stage-to-stage comparison against `--blend` reporting structured `first_failure`.
 - `run.py deliver` accepts optional `--joint-limits`, `--motion-spec`, `--fixtures`, and `--baked-blend` flags without altering default delivery behavior. A required FBX verification cannot silently become source-only when no supported file is produced.
 
-## 13. Tests and CI
+## 13. Opt-in render/image QA (`run.py image-qa`)
+
+`schemas/image-qa.schema.json` and `shared.image_qa` add optional, deterministic pixel-proxy checks over rendered images:
+
+- A version 1.0 spec declares one or more checks by unique `id`: `image_sanity` (dimensions, non-flat luminance, white/black clipping, Canny edge density, optional foreground coverage and frame margin), `image_diff` (mean absolute RGB difference, changed fraction at a channel threshold, optional minimum difference), and `silhouette_similarity` (foreground-mask IoU with area and centroid metrics). Every check must carry at least one gate; image paths resolve from the spec directory or `--base-dir`.
+- `shared.image_qa` imports OpenCV/NumPy lazily and is host-only; the rest of the host surface stays stdlib-only. `shared.portable_schema` validates specs in stock Python and Blender without `jsonschema`; `shared.motion_schema` remains a compatibility wrapper over it.
+- Checks fail closed. A missing OpenCV dependency, missing/unreadable image, missing alpha channel for an alpha foreground rule, dimension mismatch, unsupported depth/channels, invalid border region, or image over 50,000,000 pixels reports `unverified` and blocks the gate. Overall status is `error` if any declared check fails or is unverified; there is no vacuous pass.
+- Foreground extraction supports `alpha`, explicit `color` (max RGB channel delta from a declared background), and `border` (channel-wise median of a declared border band plus tolerance). 16-bit images are reduced to their high byte for deterministic 8-bit display-scale metrics; luma is BT.601 and Canny thresholds are fixed at 50/150.
+- Reports carry `status`, `summary`, per-check `metrics`/`thresholds`/`failures`, and `first_failure` for compact agent reading. Annotated previews and a contact sheet are optional (`--artifacts-dir`, `--sheet`), bounded by `--max-preview-px` and six sheet tiles, and are written only for non-passing checks with visual evidence. Passing runs write no evidence images.
+- `run.py deliver --image-qa-spec` runs `image_qa` after review and before export; a fail or unverified result blocks export and records `image_qa_gate`. Default delivery stages are unchanged when the flag is omitted.
+
+These metrics are calibrated proxies, not claims about aesthetics, material intent, pose plausibility, style, continuous collision, or game-engine playback. Thresholds and border-derived backgrounds depend on project-specific calibration.
+
+## 14. Tests and CI
 
 Tier 1 on Ubuntu + Windows covers:
 
@@ -349,6 +362,8 @@ Tier 1 on Ubuntu + Windows covers:
 - Lanczos resizing;
 - normal-Y heuristic semantics;
 - bundle-spec validation;
+- portable and strict schema validation for motion and image QA specs;
+- optional OpenCV image sanity/diff/silhouette and delivery-gate tests;
 - installer behavior;
 - export-option translation.
 
@@ -373,7 +388,7 @@ Tier 2 on Blender 5.2 covers:
 
 Tier 3 auto-discovers targets and runs target export contracts.
 
-## 14. Remaining work
+## 15. Remaining work
 
 The highest-value remaining generic work is:
 

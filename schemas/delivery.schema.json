@@ -27,6 +27,29 @@
     "artifacts_root": {
       "type": "string"
     },
+    "image_qa_gate": {
+      "type": "object",
+      "required": [
+        "passed"
+      ],
+      "properties": {
+        "passed": {
+          "type": "boolean"
+        },
+        "first_failure": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "summary": {
+          "type": "object"
+        },
+        "artifacts": {
+          "type": "object"
+        }
+      }
+    },
     "qa_gate": {
       "type": "object",
       "properties": {

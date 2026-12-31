@@ -1,0 +1,46 @@
+{
+  "schema_version": "1.0",
+  "description": "Neutral render-image QA example. Paths are relative to this file or --base-dir; calibrate thresholds and foreground colors against accepted project renders.",
+  "checks": [
+    {
+      "id": "hero_render_sanity",
+      "kind": "image_sanity",
+      "image": "review/review_hero.png",
+      "expected_size": [1280, 720],
+      "min_std_luma": 6.0,
+      "max_white_clip_fraction": 0.02,
+      "max_black_clip_fraction": 0.15,
+      "min_edge_density": 0.004,
+      "foreground": {"mode": "border", "tolerance": 24, "border_px": 2},
+      "min_coverage": 0.03,
+      "max_coverage": 0.9,
+      "min_margin_px": 8
+    },
+    {
+      "id": "cutout_alpha_sanity",
+      "kind": "image_sanity",
+      "image": "review/review_cutout.png",
+      "min_std_luma": 4.0,
+      "foreground": {"mode": "alpha", "alpha_threshold": 8},
+      "min_coverage": 0.02
+    },
+    {
+      "id": "collision_overlay_delta",
+      "kind": "image_diff",
+      "reference": "review/review_front.png",
+      "candidate": "review/review_collision_outline.png",
+      "channel_threshold": 12,
+      "min_changed_fraction": 0.002,
+      "max_changed_fraction": 0.6,
+      "max_mean_abs_diff": 45.0
+    },
+    {
+      "id": "lod0_vs_lod1_silhouette",
+      "kind": "silhouette_similarity",
+      "reference": "review/review_lod0_5m.png",
+      "candidate": "review/review_lod1_5m.png",
+      "foreground": {"mode": "border", "tolerance": 24, "border_px": 2},
+      "min_iou": 0.82
+    }
+  ]
+}

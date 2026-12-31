@@ -130,7 +130,7 @@ class DiscoveryTests(unittest.TestCase):
 
     def test_run_py_host_discovery_never_launches_blender(self):
         entry = _entrypoint()
-        self.assertEqual(HOST_SUBCOMMANDS, {"batch", "capabilities", "contract", "deliver"})
+        self.assertEqual(HOST_SUBCOMMANDS, {"batch", "capabilities", "contract", "deliver", "image-qa"})
         with patch("shared.runner.find_blender", side_effect=AssertionError("Blender discovery forbidden")):
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
@@ -139,6 +139,7 @@ class DiscoveryTests(unittest.TestCase):
             payload = json.loads(out.getvalue())
             self.assertEqual(payload["status"], "ok")
             self.assertIn("contract", {row["name"] for row in payload["commands"]})
+            self.assertIn("image-qa", {row["name"] for row in payload["commands"]})
 
     def test_host_result_json_uses_same_payload(self):
         entry = _entrypoint()

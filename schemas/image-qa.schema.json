@@ -1,0 +1,310 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/trishul-developers/blender-agent-kit/schemas/image-qa.schema.json",
+  "title": "Blender Agent Kit Image QA Specification",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "checks"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "description": {
+      "type": "string"
+    },
+    "checks": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 256,
+      "items": {
+        "oneOf": [
+          {
+            "$ref": "#/$defs/image_sanity"
+          },
+          {
+            "$ref": "#/$defs/image_diff"
+          },
+          {
+            "$ref": "#/$defs/silhouette_similarity"
+          }
+        ]
+      }
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+    },
+    "relative_path": {
+      "type": "string",
+      "minLength": 1
+    },
+    "fraction": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "size": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 65535
+      }
+    },
+    "rgb": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 255
+      }
+    },
+    "foreground": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/foreground_alpha"
+        },
+        {
+          "$ref": "#/$defs/foreground_color"
+        },
+        {
+          "$ref": "#/$defs/foreground_border"
+        }
+      ]
+    },
+    "foreground_alpha": {
+      "type": "object",
+      "required": [
+        "mode"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "const": "alpha"
+        },
+        "alpha_threshold": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 254,
+          "default": 8
+        }
+      }
+    },
+    "foreground_color": {
+      "type": "object",
+      "required": [
+        "mode",
+        "rgb"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "const": "color"
+        },
+        "rgb": {
+          "$ref": "#/$defs/rgb"
+        },
+        "tolerance": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255,
+          "default": 24
+        }
+      }
+    },
+    "foreground_border": {
+      "type": "object",
+      "required": [
+        "mode"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "const": "border"
+        },
+        "tolerance": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255,
+          "default": 24
+        },
+        "border_px": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 64,
+          "default": 1
+        }
+      }
+    },
+    "image_sanity": {
+      "type": "object",
+      "required": [
+        "kind",
+        "id",
+        "image"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "image_sanity"
+        },
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "description": {
+          "type": "string"
+        },
+        "image": {
+          "$ref": "#/$defs/relative_path"
+        },
+        "expected_size": {
+          "$ref": "#/$defs/size"
+        },
+        "min_width": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "min_height": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "min_std_luma": {
+          "type": "number",
+          "minimum": 0
+        },
+        "max_white_clip_fraction": {
+          "$ref": "#/$defs/fraction"
+        },
+        "max_black_clip_fraction": {
+          "$ref": "#/$defs/fraction"
+        },
+        "white_clip_threshold": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 255,
+          "default": 250
+        },
+        "black_clip_threshold": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 254,
+          "default": 5
+        },
+        "foreground": {
+          "$ref": "#/$defs/foreground"
+        },
+        "min_coverage": {
+          "$ref": "#/$defs/fraction"
+        },
+        "max_coverage": {
+          "$ref": "#/$defs/fraction"
+        },
+        "min_margin_px": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "min_edge_density": {
+          "$ref": "#/$defs/fraction"
+        }
+      }
+    },
+    "image_diff": {
+      "type": "object",
+      "required": [
+        "kind",
+        "id",
+        "reference",
+        "candidate"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "image_diff"
+        },
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "description": {
+          "type": "string"
+        },
+        "reference": {
+          "$ref": "#/$defs/relative_path"
+        },
+        "candidate": {
+          "$ref": "#/$defs/relative_path"
+        },
+        "channel_threshold": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255,
+          "default": 8
+        },
+        "max_mean_abs_diff": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "max_changed_fraction": {
+          "$ref": "#/$defs/fraction"
+        },
+        "min_changed_fraction": {
+          "$ref": "#/$defs/fraction"
+        }
+      }
+    },
+    "silhouette_similarity": {
+      "type": "object",
+      "required": [
+        "kind",
+        "id",
+        "reference",
+        "candidate",
+        "min_iou"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "silhouette_similarity"
+        },
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "description": {
+          "type": "string"
+        },
+        "reference": {
+          "$ref": "#/$defs/relative_path"
+        },
+        "candidate": {
+          "$ref": "#/$defs/relative_path"
+        },
+        "foreground": {
+          "$ref": "#/$defs/foreground"
+        },
+        "reference_foreground": {
+          "$ref": "#/$defs/foreground"
+        },
+        "candidate_foreground": {
+          "$ref": "#/$defs/foreground"
+        },
+        "min_iou": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1
+        }
+      }
+    }
+  }
+}

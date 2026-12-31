@@ -7,6 +7,7 @@ Usage:
   python <blender-core>/scripts/run.py contract --target unity --asset-class solid_prop
   python <blender-core>/scripts/run.py deliver --blend in.blend --target unity --asset-class solid_prop
   python <blender-core>/scripts/run.py doctor [--device auto|gpu|cpu]
+  python <blender-core>/scripts/run.py image-qa --spec image-qa.json --artifacts-dir review/image_qa
   python <blender-core>/scripts/run.py qa --blend in.blend --target unity --asset-class solid_prop
   python <blender-core>/scripts/run.py export --blend in.blend --target unity --profile urp --out build/
   python <blender-core>/scripts/run.py review --blend in.blend --device auto --out review/

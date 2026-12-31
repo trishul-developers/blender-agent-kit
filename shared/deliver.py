@@ -5,6 +5,7 @@ import argparse
 import time
 from pathlib import Path
 
+from shared import image_qa
 from shared.paths import resolve_kit_root
 from shared.runner import run_blender_module
 
@@ -73,6 +74,7 @@ def run(
     motion_spec: str | None = None,
     fixtures: str | None = None,
     baked_blend: str | None = None,
+    image_qa_spec: str | None = None,
     strict_warnings: bool = False,
     continue_on_qa_error: bool = False,
     timeout_sec: int = 600,
@@ -91,6 +93,10 @@ def run(
     if baked and (not motion_spec or not baked.is_file()) or fixtures and not joint_limits:
         return {"status": "error", "failed_stage": "preflight", "stages": [],
                 "error": "--baked-blend requires an existing bake and --motion-spec; --fixtures requires --joint-limits."}
+    image_qa_path = Path(image_qa_spec).expanduser().resolve() if image_qa_spec else None
+    if image_qa_path is not None and not image_qa_path.is_file():
+        return {"status": "error", "failed_stage": "preflight", "stages": [],
+                "error": f"Image QA spec not found: {image_qa_path}"}
     asset_blend = str(baked or blend)
 
     output = Path(out_dir).expanduser().resolve()
@@ -189,6 +195,36 @@ def run(
         if review_stage["status"] != "ok":
             return _failed("review", stages, total_started)
 
+    image_qa_gate = None
+    if image_qa_path is not None:
+        started = time.perf_counter()
+        qa_artifacts = output / "image_qa"
+        qa_result = image_qa.run(
+            image_qa_path,
+            artifacts_dir=qa_artifacts,
+            sheet=qa_artifacts / "flagged_sheet.jpg",
+        )
+        elapsed_ms = round((time.perf_counter() - started) * 1000.0, 3)
+        qa_passed = qa_result.get("status") == "ok" and qa_result.get("passed") is True
+        qa_stage = {
+            "name": "image_qa",
+            "status": "ok" if qa_passed else "error",
+            "duration_ms": elapsed_ms,
+            "gate_passed": qa_passed,
+            "result": qa_result,
+        }
+        stages.append(qa_stage)
+        image_qa_gate = {
+            "passed": qa_passed,
+            "first_failure": qa_result.get("first_failure"),
+            "summary": qa_result.get("summary"),
+            "artifacts": qa_result.get("artifacts"),
+        }
+        if not qa_passed:
+            result = _failed("image_qa", stages, total_started)
+            result["image_qa_gate"] = image_qa_gate
+            return result
+
     if not no_export:
         export_dir = output / "export"
         if bundle_spec:
@@ -226,7 +262,10 @@ def run(
             )
         stages.append(export_stage)
         if export_stage["status"] != "ok":
-            return _failed(export_stage["name"], stages, total_started)
+            result = _failed(export_stage["name"], stages, total_started)
+            if image_qa_gate is not None:
+                result["image_qa_gate"] = image_qa_gate
+            return result
 
     motion_gate = None
     if joint_limits or motion_spec:
@@ -258,7 +297,10 @@ def run(
             motion_stage["status"] = "error"
         stages.append(motion_stage)
         if motion_stage["status"] != "ok":
-            return {**_failed("motion", stages, total_started), "motion_gate": motion_gate}
+            result = {**_failed("motion", stages, total_started), "motion_gate": motion_gate}
+            if image_qa_gate is not None:
+                result["image_qa_gate"] = image_qa_gate
+            return result
 
     total_ms = round((time.perf_counter() - total_started) * 1000.0, 3)
     return {
@@ -271,6 +313,7 @@ def run(
         "duration_ms": total_ms,
         "stages": stages,
         **({"motion_gate": motion_gate} if motion_gate else {}),
+        **({"image_qa_gate": image_qa_gate} if image_qa_gate is not None else {}),
         "artifacts_root": str(output),
         "retry": {
             "recommended_from": "inspect",
@@ -328,6 +371,7 @@ def cli_main(argv: list[str]) -> dict:
     p.add_argument("--motion-spec", default=None)
     p.add_argument("--fixtures", default=None, help="Optional joint-limit fixtures to gate along with motion.")
     p.add_argument("--baked-blend", default=None, help="Use this bake for QA/export and verify source, bake and fresh import.")
+    p.add_argument("--image-qa-spec", default=None, help="Optional host image-qa JSON spec run after review; blocks export on fail or unverified.")
     p.add_argument("--strict-warnings", action="store_true", help="Promote motion warnings to delivery blockers.")
     p.add_argument("--continue-on-qa-error", action="store_true")
     p.add_argument("--timeout-sec", type=int, default=600)
@@ -361,6 +405,7 @@ def cli_main(argv: list[str]) -> dict:
         motion_spec=ns.motion_spec,
         fixtures=ns.fixtures,
         baked_blend=ns.baked_blend,
+        image_qa_spec=ns.image_qa_spec,
         strict_warnings=ns.strict_warnings,
         continue_on_qa_error=ns.continue_on_qa_error,
         timeout_sec=ns.timeout_sec,

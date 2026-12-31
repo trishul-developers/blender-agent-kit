@@ -32,11 +32,17 @@ class SubcommandHelpTests(unittest.TestCase):
                 if command == "deliver":
                     self.assertIn("--review-style", output)
                     self.assertIn("--asset-class", output)
+                    self.assertIn("--image-qa-spec", output)
                     self.assertIn("Execution mode: host", output)
                 if command == "batch":
                     self.assertIn("--operation", output)
                     self.assertIn("--max-assets", output)
                     self.assertIn("--refresh-cache", output)
+                    self.assertIn("Execution mode: host", output)
+                if command == "image-qa":
+                    self.assertIn("--spec", output)
+                    self.assertIn("--sheet", output)
+                    self.assertIn("--max-preview-px", output)
                     self.assertIn("Execution mode: host", output)
 
     def test_host_help_does_not_start_blender(self):

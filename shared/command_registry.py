@@ -28,8 +28,8 @@ COMMANDS = {
         "module": "shared.deliver",
         "mode": "host",
         "skill": "blender-core",
-        "purpose": "Run inspect -> QA -> optional pack, review, export/bundle and motion gates.",
-        "evidence": ["delivery_report", "stage_timings", "qa_gate", "motion_gate"],
+        "purpose": "Run inspect -> QA -> optional pack, review, image QA, export/bundle and motion gates.",
+        "evidence": ["delivery_report", "stage_timings", "qa_gate", "image_qa_gate", "motion_gate"],
         "host_options": ["blend", "blender", "addons"],
     },
     "doctor": {
@@ -38,6 +38,14 @@ COMMANDS = {
         "skill": "blender-core",
         "purpose": "Verify Blender version/device/runtime readiness.",
         "evidence": ["blender_version", "device"],
+    },
+    "image-qa": {
+        "module": "shared.image_qa",
+        "mode": "host",
+        "skill": "blender-asset-qa",
+        "purpose": "Run optional OpenCV render/image QA with compact metrics and failure-only annotated previews/sheets.",
+        "evidence": ["image_qa_report", "check_metrics", "first_failure", "artifacts"],
+        "host_options": [],
     },
     "inspect": {
         "module": "shared.scene_inspector",

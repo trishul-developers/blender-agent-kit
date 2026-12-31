@@ -225,6 +225,7 @@ python skills/core/blender-core/scripts/run.py pack --target unity --profile urp
 python skills/core/blender-core/scripts/run.py export --blend asset.blend --target unity --profile urp --out build/
 python skills/core/blender-core/scripts/run.py bundle --blend asset.blend --spec bundle.json --target unity --out build/
 python skills/core/blender-core/scripts/run.py review --blend asset.blend --device auto --out review/ 
+python skills/core/blender-core/scripts/run.py image-qa --spec image-qa.json --artifacts-dir review/image_qa
 python skills/core/blender-core/scripts/run.py motion --blend rig.blend --motion-spec motion.json --fbx rig.fbx
 # Optional public JSON report on any subcommand:
 python skills/core/blender-core/scripts/run.py pack --target unity --profile urp --asset-id Prop01 --material Body --input-dir raw/ --out build/ --result-json build/pack.report.json
@@ -237,6 +238,24 @@ Asset **creation itself is performed by the agent through Blender/Python**, usin
 Use `motion` to validate posed and skinned geometry, anatomical limits, motion continuity and a fresh rigged FBX reimport. `deliver --motion-spec motion.json` makes missing required evidence or a failed check block delivery. Static workflows do not run this gate unless opted in. Surface evidence establishes plausible contact, not how weight is distributed; review the motion at normal speed.
 
 See the [motion guide](skills/core/blender-rigging-animation/references/motion-verification.md), [neutral spec](skills/core/blender-rigging-animation/references/motion-check.example.json), and [v0.4.0 notes](RELEASES/v0.4.0.md).
+
+## Opt-in render/image QA
+
+Use `image-qa` for deterministic pixel-proxy checks on rendered review images after `review` (or any existing images): `image_sanity`, `image_diff`, and `silhouette_similarity`. Reports are compact: inspect `summary`, `first_failure`, and per-check metrics first; annotated previews and a bounded contact sheet are optional and written only for non-passing checks with visual evidence.
+
+```bash
+python -m pip install opencv-python-headless
+python skills/core/blender-core/scripts/run.py image-qa \
+  --spec image-qa.json --artifacts-dir review/image_qa \
+  --sheet review/image_qa/flagged.jpg --result-json review/image_qa/report.json
+python skills/core/blender-core/scripts/run.py deliver \
+  --blend asset.blend --target unity --asset-class solid_prop \
+  --image-qa-spec image-qa.json --out delivery/
+```
+
+`deliver --image-qa-spec` runs after review and before export; a failed or unverified check blocks export and returns `image_qa_gate`. Checks fail closed: `unverified` covers a missing OpenCV dependency (`MissingDependency`), missing or unreadable images, missing alpha, dimension mismatch, unsupported depth/channels, and oversized images. Thresholds and foreground rules live in the spec and must be calibrated against accepted and deliberately broken project renders; they do not prove aesthetics, pose quality, continuous visual correctness, or game-engine playback. The rest of the host command surface remains stdlib-only.
+
+See the [image QA example](skills/core/blender-asset-qa/references/image-qa.example.md), [neutral spec](skills/core/blender-asset-qa/references/image-qa.example.json), [schema](schemas/image-qa.schema.json), and [v0.4.1 notes](RELEASES/v0.4.1.md).
 
 ## Batch processing, caching and measured telemetry
 
@@ -280,7 +299,7 @@ Core mechanics stay reusable. Engine semantics belong in target plugins. Project
 
 ## Quick start: fresh device
 
-**Requirements:** Python 3.10+ for host commands (stdlib-only; optional `numpy`/`jsonschema`/`Pillow` are only needed for development tests and review contact sheets) and **Blender 5.2 LTS+** for Blender-backed commands. Host discovery does not require Blender.
+**Requirements:** Python 3.10+ for host commands (the host core is stdlib-only; optional `numpy`/`jsonschema`/`Pillow` are needed for development tests and review contact sheets, and `opencv-python-headless` is needed for host `image-qa` and `deliver --image-qa-spec`) and **Blender 5.2 LTS+** for Blender-backed commands. Host discovery does not require Blender.
 
 Extract the portable release archive or clone the repository, then from the kit root:
 
@@ -678,10 +697,10 @@ python skills/core/blender-core/scripts/run.py contract \
 For a source-ready `.blend`, `deliver` reuses the existing commands in a fail-closed sequence:
 
 ```text
-inspect -> QA gate -> optional pack -> review -> export/bundle -> round-trip verification
+inspect -> QA gate -> optional pack -> review -> optional image QA gate -> export/bundle -> round-trip verification
 ```
 
-By default, **review and export do not run when QA fails**. The JSON report records every stage result and duration, whether the QA gate passed, and the recommended rerun point.
+By default, **review and export do not run when QA fails**. The JSON report records every stage result and duration, whether the QA gate passed, and the recommended rerun point. Image QA is opt-in via `--image-qa-spec`; default delivery stages are unchanged when it is omitted.
 
 ```bash
 python skills/core/blender-core/scripts/run.py deliver \

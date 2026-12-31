@@ -494,7 +494,7 @@ class MotionSchemaAndMathTests(unittest.TestCase):
         self.assertEqual(report["total"], 3)
 
     def test_discovery_cli_help_and_deliver_opt_in_without_blender(self):
-        self.assertEqual(HOST_SUBCOMMANDS, {"batch", "capabilities", "contract", "deliver"})
+        self.assertEqual(HOST_SUBCOMMANDS, {"batch", "capabilities", "contract", "deliver", "image-qa"})
         self.assertEqual(COMMANDS["motion"]["mode"], "blender")
         caps = build_capabilities(ROOT)
         self.assertIn("motion", {c["name"] for c in caps["commands"]})

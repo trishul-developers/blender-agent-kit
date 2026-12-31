@@ -106,6 +106,7 @@ def build_capabilities(kit_root: Path | None = None) -> dict:
         "skills": _skill_inventory(root, sorted(targets), sorted(profiles)),
         "notes": {
             "batch": "executable host-orchestrated command; Blender-backed misses run in isolated subprocesses with safe cache skips",
+            "image_qa": "host-only optional command; requires opencv-python-headless and fails closed as unverified when missing",
             "asset_creation": "agent-authored Blender/Python; no one-shot neural text-to-3D command",
         },
     }
