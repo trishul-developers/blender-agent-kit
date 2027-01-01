@@ -1,0 +1,14 @@
+{
+  "schema_version": "1.0",
+  "description": "Deliberately strict pixel comparison between two SupplyCrate detail levels. This illustrates a flagged difference, not a production acceptance threshold.",
+  "checks": [
+    {
+      "id": "crate_lod_change",
+      "kind": "image_diff",
+      "reference": "../demo/SupplyCrate/renders/tiles/review_lod0_2m.png",
+      "candidate": "../demo/SupplyCrate/renders/tiles/review_lod2_2m.png",
+      "channel_threshold": 12,
+      "max_changed_fraction": 0.01
+    }
+  ]
+}
