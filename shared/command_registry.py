@@ -96,6 +96,13 @@ COMMANDS = {
         "purpose": "Verify anatomical limits, posed surface contacts, motion continuity and fresh rigged FBX reimport.",
         "evidence": ["first_failure", "fixtures", "clips", "surface_summary", "baked_report", "fbx_roundtrip", "stage_comparison"],
     },
+    "transition": {
+        "module": "shared.transition",
+        "mode": "blender",
+        "skill": "blender-rigging-animation",
+        "purpose": "Select compatible motion windows, generate a root-aligned blend into a separate .blend, reopen and verify both seams, contacts and optional FBX reimport, and render synchronized review previews.",
+        "evidence": ["first_failure", "selection", "transition_action", "seams", "contacts", "preservation", "baseline_comparison", "fbx_roundtrip", "previews"],
+    },
 }
 
 SUBCOMMAND_TO_MODULE = {name: spec["module"] for name, spec in COMMANDS.items()}

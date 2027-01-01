@@ -16,6 +16,8 @@ Read `run.py contract` before rigging.
 
 ## Opt-In Anatomical Constraints & Motion Validation (`run.py motion`)
 
+To connect two actions, use [transition](references/motion-transitions.md) with a fresh output path. Inspect both seams, interior contact coverage and preservation before accepting. Keep `motion` read-only; never clear the artist's NLA tracks to stage an export.
+
 All motion profiles and validation rules are declarative, rig-agnostic JSON (zero hard-coded character rigs or game data):
 
 - **Joint limits profile** (`schemas/joint-limits.schema.json`): declares units (`m`, `s`, `deg`, `deg/s`), optional `rig_pin`, Blender RH ↔ Unity LH `coordinate_conversion`, and per-joint limits supporting `hinge_from_straight`, `swing_twist_y`, `swing_twist_distributed`, `distributed_twist_y`, and `swing_twist_coupled_ellipse`. Uncalibrated joints report `unverified` (`code: "uncalibrated_joint"`), never silent pass.

@@ -1,0 +1,311 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/trishul-developers/blender-agent-kit/schemas/transition.schema.json",
+  "title": "Blender Agent Kit Motion Transition Specification",
+  "description": "Declarative window selection, blending and verification for one motion transition. Frames use the source scene clock (fps and fps_base); durations use seconds.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "spec_id",
+    "root",
+    "outgoing",
+    "incoming",
+    "duration_s",
+    "tolerances"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "spec_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "description": {
+      "type": "string"
+    },
+    "armature_name": {
+      "type": ["string", "null"]
+    },
+    "root": {
+      "$ref": "#/$defs/root"
+    },
+    "bone_map": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "$ref": "#/$defs/name"
+      }
+    },
+    "outgoing": {
+      "$ref": "#/$defs/action_window"
+    },
+    "incoming": {
+      "$ref": "#/$defs/action_window"
+    },
+    "duration_s": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "maximum": 10
+    },
+    "contacts": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/contact"
+      }
+    },
+    "search": {
+      "$ref": "#/$defs/search"
+    },
+    "tolerances": {
+      "$ref": "#/$defs/tolerances"
+    },
+    "verification": {
+      "$ref": "#/$defs/verification"
+    },
+    "output": {
+      "$ref": "#/$defs/output"
+    },
+    "preview": {
+      "$ref": "#/$defs/preview"
+    }
+  },
+  "$defs": {
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "vec3": {
+      "type": "array",
+      "items": {"type": "number"},
+      "minItems": 3,
+      "maxItems": 3
+    },
+    "nonnegative": {
+      "type": "number",
+      "minimum": 0
+    },
+    "positive": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "root": {
+      "type": "object",
+      "required": ["bone"],
+      "additionalProperties": false,
+      "properties": {
+        "bone": {"$ref": "#/$defs/name"},
+        "heading_axis": {"enum": ["X", "Y", "Z"], "default": "Z"},
+        "rotation_intent": {
+          "enum": ["shortest_path", "preserve_heading"],
+          "default": "shortest_path",
+          "description": "Blend endpoint orientations or preserve signed incoming heading from slot start to entry."
+        }
+      }
+    },
+    "phase_marker": {
+      "type": "object",
+      "required": ["frame", "phase"],
+      "additionalProperties": false,
+      "properties": {
+        "frame": {"type": "number"},
+        "phase": {"$ref": "#/$defs/name"},
+        "support": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"$ref": "#/$defs/name"}
+        }
+      }
+    },
+    "action_window": {
+      "type": "object",
+      "required": ["action", "window"],
+      "additionalProperties": false,
+      "properties": {
+        "action": {"$ref": "#/$defs/name"},
+        "slot": {"$ref": "#/$defs/name"},
+        "window": {
+          "type": "object",
+          "required": ["frame_start", "frame_end"],
+          "additionalProperties": false,
+          "properties": {
+            "frame_start": {"type": "number"},
+            "frame_end": {"type": "number"}
+          }
+        },
+        "phase_markers": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/phase_marker"}
+        }
+      }
+    },
+    "geometry": {
+      "oneOf": [
+        {"$ref": "#/$defs/plane_surface"},
+        {"$ref": "#/$defs/patch_surface"},
+        {"$ref": "#/$defs/mesh_surface"}
+      ]
+    },
+    "plane_surface": {
+      "type": "object",
+      "required": ["kind", "origin_m", "normal", "tangent"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {"const": "plane"},
+        "object": {"$ref": "#/$defs/name"},
+        "origin_m": {"$ref": "#/$defs/vec3"},
+        "normal": {"$ref": "#/$defs/vec3"},
+        "tangent": {"$ref": "#/$defs/vec3"}
+      }
+    },
+    "patch_surface": {
+      "type": "object",
+      "required": ["kind", "vertices_m", "triangles"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {"const": "patch"},
+        "object": {"$ref": "#/$defs/name"},
+        "vertices_m": {
+          "type": "array",
+          "minItems": 3,
+          "items": {"$ref": "#/$defs/vec3"}
+        },
+        "triangles": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "array",
+            "minItems": 3,
+            "maxItems": 3,
+            "uniqueItems": true,
+            "items": {"type": "integer", "minimum": 0}
+          }
+        }
+      }
+    },
+    "mesh_surface": {
+      "type": "object",
+      "required": ["kind", "object"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {"const": "mesh"},
+        "object": {"$ref": "#/$defs/name"},
+        "vertex_group": {"$ref": "#/$defs/name"},
+        "vertex_indices": {
+          "type": "array",
+          "minItems": 3,
+          "uniqueItems": true,
+          "items": {"type": "integer", "minimum": 0}
+        },
+        "topology_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+      }
+    },
+    "contact": {
+      "type": "object",
+      "required": ["id", "bone", "surface", "tolerances"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/$defs/name"},
+        "bone": {"$ref": "#/$defs/name"},
+        "point": {"enum": ["head", "tail", "midpoint"], "default": "tail"},
+        "surface": {"$ref": "#/$defs/geometry"},
+        "penetration": {
+          "enum": ["plane", "subject_in_surface"],
+          "default": "plane"
+        },
+        "scope": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {"enum": ["outgoing_tail", "transition", "incoming_head"]},
+          "default": ["outgoing_tail", "transition", "incoming_head"]
+        },
+        "required": {"type": "boolean", "default": true},
+        "require_support_phase": {"type": "boolean", "default": false},
+        "tolerances": {
+          "type": "object",
+          "required": ["max_gap_mm", "max_penetration_mm", "max_drift_mm", "max_twist_deg"],
+          "additionalProperties": false,
+          "properties": {
+            "max_gap_mm": {"$ref": "#/$defs/nonnegative"},
+            "max_penetration_mm": {"$ref": "#/$defs/nonnegative"},
+            "max_drift_mm": {"$ref": "#/$defs/nonnegative"},
+            "max_twist_deg": {"$ref": "#/$defs/nonnegative"}
+          }
+        }
+      }
+    },
+    "search": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "outgoing_step_frames": {"$ref": "#/$defs/positive", "default": 1.0},
+        "incoming_step_frames": {"$ref": "#/$defs/positive", "default": 1.0},
+        "max_window_pairs": {"type": "integer", "minimum": 1, "maximum": 100000, "default": 256},
+        "max_reported_rejections": {"type": "integer", "minimum": 0, "maximum": 1000, "default": 32},
+        "weights": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "phase": {"type": "number", "minimum": 0, "default": 10.0},
+            "pose_deg": {"type": "number", "minimum": 0, "default": 1.0},
+            "pose_position_mm": {"type": "number", "minimum": 0, "default": 0.05},
+            "linear_velocity_m_s": {"type": "number", "minimum": 0, "default": 20.0},
+            "angular_velocity_deg_s": {"type": "number", "minimum": 0, "default": 0.05}
+          }
+        }
+      }
+    },
+    "tolerances": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "max_root_jump_mm": {"$ref": "#/$defs/nonnegative", "default": 1.0},
+        "max_seam_heading_deg": {"$ref": "#/$defs/nonnegative", "default": 0.5},
+        "max_seam_pose_deg": {"$ref": "#/$defs/nonnegative", "default": 0.5},
+        "max_seam_position_mm": {"$ref": "#/$defs/nonnegative", "default": 1.5},
+        "max_seam_angular_velocity_step_deg_s": {"$ref": "#/$defs/nonnegative", "default": 180.0},
+        "max_seam_linear_velocity_step_m_s": {"$ref": "#/$defs/nonnegative", "default": 0.25},
+        "max_angular_velocity_deg_s": {"$ref": "#/$defs/positive", "default": 720.0},
+        "max_angular_accel_step_deg_s": {"$ref": "#/$defs/nonnegative", "default": 240.0},
+        "max_linear_velocity_m_s": {"$ref": "#/$defs/positive", "default": 5.0},
+        "max_linear_velocity_step_m_s": {"$ref": "#/$defs/nonnegative", "default": 2.5}
+      }
+    },
+    "verification": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tail_s": {"$ref": "#/$defs/positive", "default": 0.5},
+        "head_s": {"$ref": "#/$defs/positive", "default": 0.5},
+        "sample_rate_hz": {"$ref": "#/$defs/positive", "default": 60.0},
+        "allowed_unmapped_bones": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"$ref": "#/$defs/name"}
+        }
+      }
+    },
+    "output": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "action_name": {"$ref": "#/$defs/name"}
+      }
+    },
+    "preview": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "width": {"type": "integer", "minimum": 64, "maximum": 1920, "default": 480},
+        "height": {"type": "integer", "minimum": 64, "maximum": 1080, "default": 360},
+        "samples": {"type": "integer", "minimum": 1, "maximum": 64, "default": 8},
+        "sheet_radius_frames": {"type": "integer", "minimum": 0, "maximum": 8, "default": 2},
+        "camera_location_m": {"$ref": "#/$defs/vec3", "default": [4.2, -4.8, 2.4]},
+        "camera_target_m": {"$ref": "#/$defs/vec3", "default": [0.25, 0.0, 0.85]},
+        "ortho_scale_m": {"$ref": "#/$defs/positive", "default": 3.2}
+      }
+    }
+  }
+}

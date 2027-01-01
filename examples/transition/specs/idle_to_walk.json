@@ -1,0 +1,81 @@
+{
+  "schema_version": "1.0",
+  "spec_id": "idle_to_walk",
+  "description": "Idle into Walk: left foot stays planted from the idle tail through the blend into the walk left stance.",
+  "armature_name": "TransitionRig",
+  "root": {"bone": "root", "heading_axis": "Z"},
+  "bone_map": {
+    "root": "root",
+    "spine": "spine",
+    "head": "head",
+    "arm.L": "arm.L",
+    "arm.R": "arm.R",
+    "thigh.L": "thigh.L",
+    "shin.L": "shin.L",
+    "foot.L": "foot.L",
+    "thigh.R": "thigh.R",
+    "shin.R": "shin.R",
+    "foot.R": "foot.R"
+  },
+  "outgoing": {
+    "action": "Idle",
+    "window": {"frame_start": 40, "frame_end": 60},
+    "phase_markers": [
+      {"frame": 0, "phase": "idle", "support": ["foot.L", "foot.R"]}
+    ]
+  },
+  "incoming": {
+    "action": "Walk",
+    "window": {"frame_start": 0, "frame_end": 10},
+    "phase_markers": [
+      {"frame": 0, "phase": "walk_left_stance", "support": ["foot.L"]},
+      {"frame": 15, "phase": "walk_right_stance", "support": ["foot.R"]},
+      {"frame": 30, "phase": "walk_left_stance", "support": ["foot.L"]},
+      {"frame": 45, "phase": "walk_right_stance", "support": ["foot.R"]}
+    ]
+  },
+  "duration_s": 0.5,
+  "contacts": [
+    {
+      "id": "left_foot_plant",
+      "bone": "foot.L",
+      "point": "tail",
+      "surface": {
+        "kind": "plane",
+        "origin_m": [0.0, 0.0, 0.0],
+        "normal": [0.0, 0.0, 1.0],
+        "tangent": [0.0, 1.0, 0.0]
+      },
+      "penetration": "plane",
+      "scope": ["outgoing_tail", "transition", "incoming_head"],
+      "required": true,
+      "require_support_phase": true,
+      "tolerances": {
+        "max_gap_mm": 5.0,
+        "max_penetration_mm": 3.0,
+        "max_drift_mm": 20.0,
+        "max_twist_deg": 15.0
+      }
+    }
+  ],
+  "search": {
+    "outgoing_step_frames": 1.0,
+    "incoming_step_frames": 1.0,
+    "max_window_pairs": 256
+  },
+  "tolerances": {},
+  "verification": {
+    "tail_s": 0.5,
+    "head_s": 0.5,
+    "sample_rate_hz": 60.0
+  },
+  "output": {"action_name": "Idle_to_Walk"},
+  "preview": {
+    "width": 320,
+    "height": 240,
+    "samples": 8,
+    "camera_location_m": [4.3, -4.7, 2.4],
+    "camera_target_m": [0.1, 0.1, 0.85],
+    "ortho_scale_m": 3.0
+  }
+}

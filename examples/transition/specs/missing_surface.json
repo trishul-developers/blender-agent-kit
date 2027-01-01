@@ -1,0 +1,60 @@
+{
+  "schema_version": "1.0",
+  "spec_id": "missing_required_surface",
+  "description": "Required planted-foot contact references a mesh object that does not exist; verification must block as unverified rather than pass.",
+  "armature_name": "TransitionRig",
+  "root": {"bone": "root", "heading_axis": "Z"},
+  "bone_map": {
+    "root": "root",
+    "spine": "spine",
+    "head": "head",
+    "arm.L": "arm.L",
+    "arm.R": "arm.R",
+    "thigh.L": "thigh.L",
+    "shin.L": "shin.L",
+    "foot.L": "foot.L",
+    "thigh.R": "thigh.R",
+    "shin.R": "shin.R",
+    "foot.R": "foot.R"
+  },
+  "outgoing": {
+    "action": "Idle",
+    "window": {"frame_start": 40, "frame_end": 60},
+    "phase_markers": [
+      {"frame": 0, "phase": "idle", "support": ["foot.L", "foot.R"]}
+    ]
+  },
+  "incoming": {
+    "action": "Walk",
+    "window": {"frame_start": 0, "frame_end": 10},
+    "phase_markers": [
+      {"frame": 0, "phase": "walk_left_stance", "support": ["foot.L"]},
+      {"frame": 15, "phase": "walk_right_stance", "support": ["foot.R"]},
+      {"frame": 30, "phase": "walk_left_stance", "support": ["foot.L"]},
+      {"frame": 45, "phase": "walk_right_stance", "support": ["foot.R"]}
+    ]
+  },
+  "duration_s": 0.5,
+  "contacts": [
+    {
+      "id": "left_foot_plant",
+      "bone": "foot.L",
+      "point": "tail",
+      "surface": {
+        "kind": "mesh",
+        "object": "MissingContactFloor"
+      },
+      "penetration": "subject_in_surface",
+      "scope": ["outgoing_tail", "transition", "incoming_head"],
+      "required": true,
+      "require_support_phase": true,
+      "tolerances": {
+        "max_gap_mm": 5.0,
+        "max_penetration_mm": 3.0,
+        "max_drift_mm": 20.0,
+        "max_twist_deg": 15.0
+      }
+    }
+  ],
+  "tolerances": {}
+}

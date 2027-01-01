@@ -235,6 +235,8 @@ Asset **creation itself is performed by the agent through Blender/Python**, usin
 
 ## Opt-in motion and surface contact
 
+**[Motion transitions](examples/transition/README.md) ([v0.5.0](RELEASES/v0.5.0.md)).** Use `run.py transition` to choose exit and entry frames on one rig, write an editable action to a new `.blend`, and verify it after reopening. The [agent guide](skills/core/blender-rigging-animation/references/motion-transitions.md) explains rotation intent, contact scope, playback alignment, paired previews and optional FBX evidence. The command detects slip; it does not correct it.
+
 Use `motion` to validate posed and skinned geometry, anatomical limits, motion continuity and a fresh rigged FBX reimport. `deliver --motion-spec motion.json` makes missing required evidence or a failed check block delivery. Static workflows do not run this gate unless opted in. Surface evidence establishes plausible contact, not how weight is distributed; review the motion at normal speed.
 
 See the [motion guide](skills/core/blender-rigging-animation/references/motion-verification.md), [neutral spec](skills/core/blender-rigging-animation/references/motion-check.example.json), and [v0.4.0 notes](RELEASES/v0.4.0.md).

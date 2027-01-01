@@ -34,7 +34,8 @@ def run_host_tests() -> bool:
 def run_blender_suite(suite_name: str, blender_exe: str | None = None) -> bool:
     exe = find_blender(blender_exe)
     modules = (
-        ["tests.test_bpy_core", "tests.test_bpy_motion", "tests.test_bpy_motion_gates", "tests.test_bpy_surfaces"]
+        ["tests.test_bpy_core", "tests.test_bpy_motion", "tests.test_bpy_motion_gates", "tests.test_bpy_surfaces",
+         "tests.test_bpy_transition", "tests.test_bpy_transition_review", "tests.test_bpy_transition_intent"]
         if suite_name == "core"
         else ["tests.test_target_contract"]
     )

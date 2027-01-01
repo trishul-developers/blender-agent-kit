@@ -78,6 +78,18 @@ def main(argv: list[str] | None = None) -> int:
     if sum(arg == "--result-json" or arg.startswith("--result-json=") for arg in raw_args) > 1:
         parser.error("--result-json may only be supplied once")
     known, remainder = parser.parse_known_args(raw_args)
+    if known.subcommand == "transition" and known.result_json:
+        # The public report is written after Blender exits, outside its collision checks.
+        destination = Path(known.result_json).expanduser().resolve()
+        outputs = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+        for flag in ("--out-blend", "--out-fbx", "--preview-dir"):
+            outputs.add_argument(flag)
+        paths, _ = outputs.parse_known_args(remainder)
+        if destination.exists() or any(
+            destination == path or destination in path.parents or path in destination.parents
+            for path in (Path(v).expanduser().resolve() for v in vars(paths).values() if v)
+        ):
+            parser.error("transition requires a new --result-json separate from other outputs")
 
     if known.subcommand in HOST_SUBCOMMANDS:
         spec = COMMANDS[known.subcommand]
@@ -114,7 +126,8 @@ def main(argv: list[str] | None = None) -> int:
     if known.result_json:
         destination = Path(known.result_json).expanduser().resolve()
         destination.parent.mkdir(parents=True, exist_ok=True)
-        destination.write_text(serialized + "\n", encoding="utf-8")
+        with destination.open("x" if known.subcommand == "transition" else "w", encoding="utf-8") as stream:
+            stream.write(serialized + "\n")
     print(serialized)
     return 0 if result.get("status") == "ok" else 1
 
