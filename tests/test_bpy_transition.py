@@ -236,6 +236,8 @@ def _test_idle_to_walk(source: Path, tmp: Path) -> int:
     assert meta["fps"] == 30.0 and meta["fps_base"] == 1.0 and meta["fps_effective"] == 30.0
     assert meta["width"] == spec["preview"]["width"] and meta["height"] == spec["preview"]["height"]
     assert meta["samples"] == spec["preview"]["samples"]
+    if sys.platform.startswith("linux") and bpy.app.background:
+        assert meta["engine"] == "CYCLES"
     assert meta["camera"]["camera_type"] == "ORTHO"
     assert meta["camera"]["camera_location_m"] == spec["preview"]["camera_location_m"]
     assert meta["camera"]["camera_target_m"] == spec["preview"]["camera_target_m"]

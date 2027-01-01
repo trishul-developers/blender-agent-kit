@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import math
+import sys
 from pathlib import Path
 
 from shared.motion_clock import scene_fps, set_frame
@@ -17,6 +18,15 @@ def _look_at(obj, location, target) -> None:
 
 
 def _configure_engine(scene, samples: int) -> str:
+    import bpy
+
+    # On headless Linux, EEVEE/Workbench can abort the process on the first
+    # render (not at engine selection) if EGL is unavailable.
+    if sys.platform.startswith("linux") and bpy.app.background:
+        scene.render.engine = "CYCLES"
+        scene.cycles.device = "CPU"
+        scene.cycles.samples = max(1, int(samples))
+        return scene.render.engine
     for engine in ("BLENDER_EEVEE", "BLENDER_WORKBENCH", "CYCLES"):
         try:
             scene.render.engine = engine
