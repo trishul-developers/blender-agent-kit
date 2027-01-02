@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import math
 import time
 from pathlib import Path
 
@@ -43,6 +44,50 @@ def _stage(
         "duration_ms": elapsed_ms,
         "result": result,
     }
+
+
+def _check_motion_evidence(result, spec_path, profile_path, *, baked, exported):
+    """Do not accept a success flag in place of measurements from the requested stages."""
+    from shared.motion_verify import LOADED, load_joint_limits, load_motion_spec, resolve_finger_rotation_caps, surface_checks
+
+    spec = load_motion_spec(spec_path)
+    profile = load_joint_limits(profile_path) if profile_path else {}
+    limits = spec.get("joint_limits_checks", {})
+    pairs = {p["id"]: p for p in spec.get("surface_pairs", [])}
+    stages = {"source_blend": result["source_report"]}
+    if baked:
+        stages["baked_blend"] = result["baked_report"]
+    if exported:
+        stages["fbx_roundtrip"] = result["fbx_roundtrip"]["motion_report"]
+    for clip in spec["clips"]:
+        requested = limits.get("requested_joints", []) + clip.get("requested_joints", [])
+        caps = resolve_finger_rotation_caps(clip, profile, requested or None) if limits.get("enabled", True) else {}
+        for stage, report in stages.items():
+            label = f"{stage}: {clip['name']}"
+            row = report["clips"][clip["name"]]
+            frames = row["frames_evaluated"]
+            if row["passed"] is not True or type(frames) is not int or frames < 1:
+                raise ValueError(f"{label}: missing clip measurements")
+            for joint, cap in caps.items():
+                data = row["finger_continuity"]["joints"][joint]
+                if (frames < 2 or data["pairs_checked"] != frames - 1 or data["frames_covered"] != frames
+                        or not math.isfinite(data["max_deg_per_tick"])
+                        or data["max_deg_per_tick"] > cap["max_deg_per_tick"] + 1e-4):
+                    raise ValueError(f"{label}: incomplete finger evidence for {joint}")
+            for interval in clip.get("surface_intervals", []):
+                if not interval.get("required", True) or not interval.get("tolerances"):
+                    continue
+                surface = row["surface_intervals"][interval["id"]]
+                coverage = surface["coverage"]
+                for metric, threshold, *_ in surface_checks(interval, pairs[interval["pair"]]):
+                    loaded = interval["role"] in LOADED and metric in ("gap_mm", "drift_mm", "twist_deg")
+                    expected = coverage["declared_samples" if loaded else "scheduled"]
+                    worst = surface["worst"][metric]
+                    if (surface["status"] != "pass" or not coverage["boundaries_sampled"]
+                            or not 0 < expected <= frames or coverage["measured"][metric] != expected
+                            or worst["violated"] or not math.isfinite(worst["measured"])
+                            or worst["threshold"] != round(float(interval["tolerances"][threshold]), 6)):
+                        raise ValueError(f"{label}: incomplete {metric} evidence for {interval['id']}")
 
 
 def run(
@@ -290,6 +335,15 @@ def run(
         )
         result = motion_stage["result"]
         motion_passed = result.get("passed") is True and motion_stage["status"] == "ok"
+        if motion_passed and motion_spec:
+            try:
+                _check_motion_evidence(result, motion_spec, joint_limits, baked=bool(baked), exported=not no_export)
+            except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+                motion_passed = False
+                issue = {"code": "incomplete_motion_evidence", "stage": "delivery", "required": True,
+                         "message": f"Cannot verify requested motion evidence: {exc}"}
+                result.update(status="error", passed=False, first_failure=issue,
+                              first_failing_stage="delivery", unverified=[issue])
         motion_gate = {"passed": motion_passed, "first_failure": result.get("first_failure"),
                        "first_failing_stage": result.get("first_failing_stage")}
         motion_stage["gate_passed"] = motion_passed

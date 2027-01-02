@@ -14,7 +14,7 @@
   <a href="https://github.com/trishul-developers/blender-agent-kit/releases/latest">Download</a> ·
   <a href="docs/README.md">Documentation</a> ·
   <a href="demo/README.md">Demos</a> ·
-  <a href="RELEASES/v0.5.0.md">What's new</a>
+  <a href="RELEASES/v0.5.1.md">What's new</a>
 </p>
 
 [![Helios Conduit: a modular sci-fi corridor assembled from reusable Blender assets](docs/media/helios.webp)](demo/SciFiKit/README.md)
@@ -95,9 +95,9 @@ Tell the agent what to build, what must stay unchanged and what evidence you wan
 
 > Run QA on the `.blend` files in `assets/`. Group failures by rule, list the affected objects and show which files were served from cache. Don't export failed assets.
 
-## Motion transitions in v0.5.0
+## Motion checks and transitions
 
-Use `motion` to check existing animation. Use `transition` to **author a new action** on the same rig. Both commands report what they could and could not verify.
+Use `motion` to check existing animation. In [v0.5.1](docs/rigging-animation.md#check-a-handover), verify that a hand keeps its grip while the same object clears a strap, and catch finger snaps during the exchange. Use `transition` to **author a new action** on the same rig.
 
 <p align="center">
   <a href="docs/motion-transitions.md"><img src="docs/media/compare.gif" width="644" alt="Synchronized Walk to Run playback: naive blend on the left and generated blend on the right"></a>

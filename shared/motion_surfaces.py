@@ -12,6 +12,8 @@ from shared.motion_constraints import quat_slerp_xyzw
 
 
 _EPS = 1e-7  # metres; BVH and mathutils use single precision
+_PARALLEL_SIN_EPS = 1e-6  # unit normals; below this the planes are not transverse
+_CROSSING_SEGMENT_EPS = 1e-6  # metres; shortest interior overlap counted as a crossing
 
 
 class SurfaceUnavailable(Exception):
@@ -238,34 +240,84 @@ def _closest(subject, target):
     return hit
 
 
-def _triangles_cross(a, b):
-    """True when an edge of one triangle pierces the other's interior.
+def _plane_section(tri, signed, axis):
+    """Endpoints of the triangle's section through a transverse plane, ordered along the cut line."""
+    points = [p for p, d in zip(tri, signed) if abs(d) <= _EPS]
+    for i in range(3):
+        j = (i + 1) % 3
+        di, dj = signed[i], signed[j]
+        if (di < -_EPS and dj > _EPS) or (di > _EPS and dj < -_EPS):
+            points.append(tri[i] + (tri[j] - tri[i]) * (di / (di - dj)))
+    if len(points) < 2:
+        return None
+    lo = min(points, key=lambda p: axis.dot(p))
+    hi = max(points, key=lambda p: axis.dot(p))
+    if lo is hi or (hi - lo).length <= _EPS:
+        return None
+    return lo, hi
 
-    Touching at a surface or along an edge is not a crossing: the pierce point
-    must lie strictly inside both the edge span and the pierced triangle.
+
+def _straddles(geometry, face, signed, origin, normal, adjacency):
+    if min(signed) < -_EPS and max(signed) > _EPS:
+        return True
+    # A cut can follow an internal tessellation edge. It is a crossing only
+    # if the adjacent face continues on the opposite side, not a free edge
+    # or a fold touching the other sheet and turning back.
+    on = [i for i, d in enumerate(signed) if abs(d) <= _EPS]
+    if len(on) != 2:
+        return False
+    if not adjacency:
+        for tri in geometry.triangles:
+            for i, opposite in enumerate(tri):
+                key = tuple(sorted((tri[i - 1], tri[i - 2])))
+                adjacency.setdefault(key, []).append(opposite)
+    edge = tuple(sorted(face[i] for i in on))
+    opposite = adjacency[edge]
+    if len(opposite) != 2:
+        return False
+    distances = [normal.dot(geometry.points[i] - origin) for i in opposite]
+    return min(distances) < -_EPS and max(distances) > _EPS
+
+
+def _triangles_cross(subject, surface, i, j, adjacency):
+    """True when two non-coplanar triangles cross transversely through both interiors.
+
+    Both triangles must straddle the other's plane, which excludes coplanar,
+    parallel, vertex-touching and edge-touching contacts. Their plane-cut
+    sections are then compared along the planes' common line: a positive-length
+    overlap is a genuine interior crossing, even when both section endpoints
+    land on edges (as with coincident triangulation diagonals).
     """
-    from mathutils.geometry import intersect_ray_tri
+    face_a, face_b = subject.triangles[i], surface.triangles[j]
+    a = [subject.points[v] for v in face_a]
+    b = [surface.points[v] for v in face_b]
+    normal_a = (a[1] - a[0]).cross(a[2] - a[0])
+    normal_b = (b[1] - b[0]).cross(b[2] - b[0])
+    length_a, length_b = normal_a.length, normal_b.length
+    if length_a <= _EPS ** 2 or length_b <= _EPS ** 2:
+        return False
+    normal_a /= length_a
+    normal_b /= length_b
+    axis = normal_a.cross(normal_b)
+    if axis.length <= _PARALLEL_SIN_EPS:
+        return False
+    axis.normalize()
 
-    for tri, other in ((a, b), (b, a)):
-        for i in (0, 1, 2):
-            start = tri[i]
-            edge = tri[(i + 1) % 3] - start
-            length2 = edge.length_squared
-            if length2 <= _EPS ** 2:
-                continue
-            hit = intersect_ray_tri(*other, edge, start, True)
-            if hit is None:
-                continue
-            t = edge.dot(hit - start) / length2
-            if not 1e-5 < t < 1 - 1e-5:
-                continue
-            try:
-                bary = _barycentric(hit, *other)
-            except SurfaceUnavailable:
-                continue
-            if min(bary) > 1e-5:
-                return True
-    return False
+    signed_a = [normal_b.dot(p - b[0]) for p in a]
+    signed_b = [normal_a.dot(p - a[0]) for p in b]
+    if not _straddles(subject, face_a, signed_a, b[0], normal_b, adjacency[0]):
+        return False
+    if not _straddles(surface, face_b, signed_b, a[0], normal_a, adjacency[1]):
+        return False
+
+    cut_a = _plane_section(a, signed_a, axis)
+    cut_b = _plane_section(b, signed_b, axis)
+    if cut_a is None or cut_b is None:
+        return False
+    a_lo, a_hi = cut_a
+    b_lo, b_hi = cut_b
+    overlap = min(axis.dot(a_hi), axis.dot(b_hi)) - max(axis.dot(a_lo), axis.dot(b_lo))
+    return overlap > _CROSSING_SEGMENT_EPS
 
 
 def _crossing_count(subject, surface):
@@ -273,10 +325,9 @@ def _crossing_count(subject, surface):
     if isinstance(subject, _Plane) or isinstance(surface, _Plane):
         return 0
     count = 0
+    adjacency = ({}, {})
     for i, j in subject.tree.overlap(surface.tree):
-        a = [subject.points[v] for v in subject.triangles[i]]
-        b = [surface.points[v] for v in surface.triangles[j]]
-        if _triangles_cross(a, b):
+        if _triangles_cross(subject, surface, i, j, adjacency):
             count += 1
     return count
 
@@ -442,35 +493,39 @@ class SurfaceSampler:
                 issue(exc)
                 continue
             try:
-                pa = resolve("penetration_subject") if "penetration_subject" in pair else a
-                pb = resolve("penetration_surface") if "penetration_surface" in pair else b
-                direction = pair["penetration"]
-                if direction == "plane":
-                    depth = max(0.0, -min(b.normal.dot(pa.points[j] - b.origin) for j in pa.ids))
-                elif direction == "none":
-                    depth = None  # No depth solid declared; gap/crossing only.
-                else:
-                    limit = rule["tolerances"]["max_penetration_mm"] / 1000
-                    depths, errors = [0.0], []
-                    # A declared watertight proxy replaces only the solid a
-                    # side is tested against; probe samples and gap above
-                    # still come from the real geometry. Resolve each proxy
-                    # lazily: an unused direction must not fail the interval.
-                    for subject, fallback, proxy_key, needed in (
-                        (pa, pb, "proxy_surface", direction in ("both", "subject_in_surface")),
-                        (pb, pa, "proxy_subject", direction in ("both", "surface_in_subject")),
-                    ):
-                        if needed:
-                            try:
-                                solid = resolve(proxy_key) if proxy_key in pair else fallback
-                                depths.append(_signed_depth(subject, solid, limit))
-                            except SurfaceUnavailable as exc:
-                                errors.append(exc)
-                    for exc in errors:
-                        issue(exc)
-                    depth = max(depths)
-                    if errors and depth <= limit + _EPS:
-                        depth = None
+                # Crossing-only intervals need no depth solid; resolving or
+                # measuring penetration would fabricate an unrequested check.
+                depth = None
+                if "max_penetration_mm" in tolerances:
+                    pa = resolve("penetration_subject") if "penetration_subject" in pair else a
+                    pb = resolve("penetration_surface") if "penetration_surface" in pair else b
+                    direction = pair["penetration"]
+                    if direction == "plane":
+                        depth = max(0.0, -min(b.normal.dot(pa.points[j] - b.origin) for j in pa.ids))
+                    elif direction == "none":
+                        depth = None  # No depth solid declared; gap/crossing only.
+                    else:
+                        limit = tolerances["max_penetration_mm"] / 1000
+                        depths, errors = [0.0], []
+                        # A declared watertight proxy replaces only the solid a
+                        # side is tested against; probe samples and gap above
+                        # still come from the real geometry. Resolve each proxy
+                        # lazily: an unused direction must not fail the interval.
+                        for subject, fallback, proxy_key, needed in (
+                            (pa, pb, "proxy_surface", direction in ("both", "subject_in_surface")),
+                            (pb, pa, "proxy_subject", direction in ("both", "surface_in_subject")),
+                        ):
+                            if needed:
+                                try:
+                                    solid = resolve(proxy_key) if proxy_key in pair else fallback
+                                    depths.append(_signed_depth(subject, solid, limit))
+                                except SurfaceUnavailable as exc:
+                                    errors.append(exc)
+                        for exc in errors:
+                            issue(exc)
+                        depth = max(depths)
+                        if errors and depth <= limit + _EPS:
+                            depth = None
                 if depth is not None:
                     metrics["penetration_mm"] = depth * 1000
             except SurfaceUnavailable as exc:

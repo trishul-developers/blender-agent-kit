@@ -89,7 +89,7 @@ Drivers/constraints that already evaluate with the rig do not need new actions.
   evidence for the other. `penetration: "none"` declares open geometry with
   no depth solid (straps, sheets): no penetration metric is reported, and
   gap plus optional crossings are the checks. A tolerance
-  `max_crossings: N` enables an exact triangle-pierce count per sampled frame
+  `max_crossings: N` counts transversely intersecting triangle pairs per sampled frame
   (`surface_crossing`, threshold `N`); touching is not crossing, bounding-box
   overlap alone never fails, and plane pairs cannot declare crossings. Use
   crossings to distinguish a strap passing *through* a carrier from measured
@@ -100,8 +100,7 @@ Drivers/constraints that already evaluate with the rig do not need new actions.
   Pair fields `proxy_subject` / `proxy_surface` (plus `reimport_*` overrides)
   declare one watertight shell per prop: gap and probe samples remain the real
   geometry, and only the signed-depth solid target is swapped for the proxy,
-  so non-manifold witness geometry no longer triggers ray-parity noise and the
-  Blender and engine checks agree. The proxy itself is still solid-checked and
+  so open witness geometry need not serve as a solid. The proxy itself is still solid-checked and
   fails closed when open; its fit to the real prop is part of the pair
   `calibration` you review.
 - For `allowed_motion.mode: locked` the initial subject material witness is
@@ -117,7 +116,9 @@ Drivers/constraints that already evaluate with the rig do not need new actions.
   of normal, or deforming terrain with no calibrated rigid reference needs
   separate intervals/review. These are sampled geometric checks, not
   continuous collision detection, dynamics, or a weight distribution solver.
-- Coordinates use Blender RH XYZ, +Z up, one Blender unit per metre. The
+- Coordinates use Blender RH XYZ, +Z up, one Blender unit per metre. Optional
+  `units` confirms `length: m`, `time: s`, `angle: deg` and `distance_tolerance: mm`;
+  convert other units before submission. The
   clock is `(source frame - clip.frame_start) / scene FPS`, including
   `fps_base`, subframes and exact ends. The requested sampling rate is density
   on that clock: grid spacing is `scene FPS / sample_rate_hz * sample_step`;
@@ -155,14 +156,12 @@ Drivers/constraints that already evaluate with the rig do not need new actions.
   sleeve) fails. Only loaded-role gap, drift and twist stay
   declared-window checks, because an approaching hand is legitimately distant
   from its eventual grip and drift anchors at first declared contact.
-  Audit glove↔magazine, glove↔sleeve and rifle↔carrier pairs across the
-  buffered window, at the source tick rate, to catch handover defects before
-  export. The same magazine can legitimately touch in a grip interval while
-  clearing a sling in a `clearance` interval of the same phase — declare both
-  pairs; do not widen one tolerance to cover the other.
+  Buffered, transfer, rigid sleeve and crossing windows include every whole
+  source frame even on a sparse review grid. A supported item can still
+  cross a strap: declare both pairs rather than widening one tolerance.
 - Bidirectional contact is `penetration: "both"` (samples tested in each
   direction). `rigid_sleeve: true` on an interval marks a rigid sleeve/pouch
-  collision pair and the loader requires `both`, so sleeve overlaps cannot
+  collision pair and the loader requires `both` and `max_penetration_mm`, so sleeve overlaps cannot
   hide behind a one-directional check. Use `clearance` with
   `min_clearance_mm: 0` when the sleeve is only a collision boundary, or a
   loaded role when it supports the item.
@@ -192,6 +191,10 @@ Drivers/constraints that already evaluate with the rig do not need new actions.
   omitting a declared chain member rejects the run as
   `incomplete_finger_check`, and declared caps with no measurable pair report
   `finger_check_incomplete` — an empty required check never passes.
+  Each capped joint needs every consecutive pair, including pairs at both
+  endpoints. The clip report includes per-joint counts under
+  `finger_continuity.joints`. A cap needs an enabled profile and a clip;
+  a static pose cannot establish continuity.
 
 ## Migration and evidence
 

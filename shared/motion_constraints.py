@@ -14,6 +14,7 @@ from shared.motion_schema import load_schema_instance
 
 OPT_IN_CONSTRAINT_PREFIX = "BAK_LIMIT_"
 CONVENTION_EQUIVALENCE_TOL_DEG = 1e-4
+_FLEXION_THRESHOLD_TOL_DEG = 1e-4
 _IDENTITY_QUAT = (0.0, 0.0, 0.0, 1.0)
 _JOINT_LIMITS_SCHEMA_PATH = Path(__file__).resolve().parents[1] / "schemas" / "joint-limits.schema.json"
 
@@ -293,6 +294,10 @@ def _worst_status(current: str, candidate: str) -> str:
 # Profile loading & rig pin validation
 # ---------------------------------------------------------------------------
 
+class MissingFingerCalibration(ValueError):
+    """A required chain member has no usable joint calibration."""
+
+
 def load_joint_limits(path: str | Path) -> dict[str, Any]:
     """Load and validate a declarative ``joint_limits.json`` profile."""
     data = load_schema_instance(path, _JOINT_LIMITS_SCHEMA_PATH, "Joint limits profile")
@@ -401,7 +406,7 @@ def load_joint_limits(path: str | Path) -> dict[str, Any]:
             if member is None:
                 reject_chain(f"member joint {joint_name!r} ({role}) is absent from the profile")
             if member.get("calibration_status") != "calibrated":
-                reject_chain(f"member joint {joint_name!r} ({role}) must be calibrated")
+                raise MissingFingerCalibration(f"Finger chain {chain_id!r}: member joint {joint_name!r} ({role}) must be calibrated")
             if flexion_axis not in {a["name"] for a in member.get("axes") or []}:
                 reject_chain(f"member joint {joint_name!r} ({role}) has no flexion axis {flexion_axis!r}")
     return data
@@ -821,14 +826,56 @@ def _normalized_rot3(mat):
 
 
 def _finger_flexion_deg(joint_def: dict[str, Any], entry: dict[str, Any], flexion_axis: str) -> float | None:
-    """Absolute flexion for one phalanx entry, or None when it cannot be measured."""
+    """Absolute flexion for one phalanx entry, or None when it cannot be measured.
+
+    ``angles_deg`` measures rotation relative to the joint's declared neutral.
+    Bind-pose joints therefore add their calibrated bind flexion, while explicit
+    and straight-limb neutrals add the neutral's own flexion (zero for the
+    identity neutral). Non-identity explicit neutrals are evaluated against the
+    reconstructed current relative rotation when the delta quaternion is present.
+    """
     angles = entry.get("angles_deg") or {}
     if flexion_axis not in angles:
         return None
     value = float(angles[flexion_axis])
-    if _neutral_mode(joint_def) != "straight_limb" and "bind_pose_flexion_deg" in joint_def:
+    mode = _neutral_mode(joint_def)
+    if mode == "explicit_quat":
+        neutral = joint_def["neutral_quat_blender_xyzw"]
+        if quat_angle_deg_xyzw(neutral, _IDENTITY_QUAT) < 1e-8:
+            return value
+        delta = entry.get("delta_q_xyzw")
+        if delta is None:
+            return None
+        axis = next(a for a in joint_def["axes"] if a["name"] == flexion_axis)
+        absolute = swing_twist_y_deg(quat_mul_xyzw(neutral, delta))
+        component = axis["component"] + "_deg"
+        return absolute[component] * axis.get("sign", 1) if component in absolute else None
+    if mode == "bind_pose" and "bind_pose_flexion_deg" in joint_def:
         value += float(joint_def["bind_pose_flexion_deg"])
     return value
+
+
+def _apply_finger_cap_metadata(
+    entry: dict[str, Any],
+    joint_def: dict[str, Any],
+    chain: dict[str, Any] | None,
+    rules: dict[str, Any],
+) -> None:
+    """Attach effective per-tick cap metadata even when a joint is unmeasurable."""
+    if "max_rotation_per_tick_deg" in joint_def:
+        cap = joint_def["max_rotation_per_tick_deg"]
+    else:
+        cap = (chain or {}).get("max_rotation_per_tick_deg")
+    if cap is not None:
+        entry["max_rotation_per_tick_deg"] = float(cap)
+    if "tick_rate_hz" in joint_def:
+        tick = joint_def["tick_rate_hz"]
+    elif chain is not None and "tick_rate_hz" in chain:
+        tick = chain["tick_rate_hz"]
+    else:
+        tick = rules.get("finger_tick_rate_hz")
+    if tick is not None:
+        entry["tick_rate_hz"] = float(tick)
 
 
 def evaluate_finger_chains(profile: dict[str, Any], results: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
@@ -857,12 +904,7 @@ def evaluate_finger_chains(profile: dict[str, Any], results: dict[str, dict[str,
             jdef = joints.get(name) or {}
             entry["finger_chain_id"] = chain_id
             entry["phalanx_role"] = role
-            cap = jdef.get("max_rotation_per_tick_deg", chain.get("max_rotation_per_tick_deg"))
-            if cap is not None:
-                entry["max_rotation_per_tick_deg"] = float(cap)
-            tick = jdef.get("tick_rate_hz", chain.get("tick_rate_hz", rules.get("finger_tick_rate_hz")))
-            if tick is not None:
-                entry["tick_rate_hz"] = float(tick)
+            _apply_finger_cap_metadata(entry, jdef, chain, rules)
             value = _finger_flexion_deg(jdef, entry, flexion_axis)
             if value is None:
                 missing = True
@@ -881,7 +923,7 @@ def evaluate_finger_chains(profile: dict[str, Any], results: dict[str, dict[str,
             detail = ", ".join(f"{role}={value:.2f}" for role, _, value in flexions)
             total = sum(value for _, _, value in flexions)
             min_total = chain.get("min_total_flexion_deg")
-            if min_total is not None and total < float(min_total):
+            if min_total is not None and total + _FLEXION_THRESHOLD_TOL_DEG < float(min_total):
                 findings.append({
                     "severity": "fail", "code": "finger_hyperstraight", "axis": flexion_axis,
                     "measured": total, "threshold": float(min_total), "units": "deg",
@@ -891,7 +933,7 @@ def evaluate_finger_chains(profile: dict[str, Any], results: dict[str, dict[str,
             if ratio is not None:
                 activation = float(chain.get("ratio_activation_deg", 1.0))
                 for (prole, _, pval), (drole, _, dval) in zip(flexions, flexions[1:]):
-                    if pval > activation and dval < float(ratio) * pval:
+                    if pval > activation + _FLEXION_THRESHOLD_TOL_DEG and dval + _FLEXION_THRESHOLD_TOL_DEG < float(ratio) * pval:
                         findings.append({
                             "severity": "fail", "code": "finger_flexion_ratio_breach", "axis": flexion_axis,
                             "measured": dval, "threshold": float(ratio) * pval, "units": "deg",
@@ -903,7 +945,7 @@ def evaluate_finger_chains(profile: dict[str, Any], results: dict[str, dict[str,
             if chain.get("require_distal_non_decreasing"):
                 tolerance = float(chain.get("monotonic_tolerance_deg", 0.0))
                 for (prole, _, pval), (drole, _, dval) in zip(flexions, flexions[1:]):
-                    if dval < pval - tolerance:
+                    if dval + _FLEXION_THRESHOLD_TOL_DEG < pval - tolerance:
                         findings.append({
                             "severity": "fail", "code": "finger_flexion_curve_breach", "axis": flexion_axis,
                             "measured": dval, "threshold": pval - tolerance, "units": "deg",
@@ -1088,12 +1130,7 @@ def evaluate_armature_pose(
     # Temporal per-tick caps ride on each entry for cross-frame checks in
     # motion_verify; chain flexion curves are evaluated here, once per pose.
     for jname, entry in results.items():
-        jdef = joints.get(jname) or {}
-        if "max_rotation_per_tick_deg" in jdef:
-            entry["max_rotation_per_tick_deg"] = float(jdef["max_rotation_per_tick_deg"])
-        tick = jdef.get("tick_rate_hz", rules.get("finger_tick_rate_hz"))
-        if tick is not None:
-            entry["tick_rate_hz"] = float(tick)
+        _apply_finger_cap_metadata(entry, joints.get(jname) or {}, None, rules)
     for row in evaluate_finger_chains(profile, results):
         overall = _worst_status(overall, row["severity"])
         if row["severity"] == "fail":

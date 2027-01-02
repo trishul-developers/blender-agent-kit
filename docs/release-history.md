@@ -2,9 +2,11 @@
 
 [Blender Agent Kit](../README.md) · [All guides](README.md)
 
-See [v0.5.0](../RELEASES/v0.5.0.md) for motion transitions, signed turns and verification after reopening.
+See [v0.5.1](../RELEASES/v0.5.1.md) for handovers, open-surface crossings and finger continuity.
 
 ## Earlier releases
+
+- [v0.5.0](../RELEASES/v0.5.0.md) added motion transitions, signed turns and verification after reopening.
 
 - [v0.4.1](../RELEASES/v0.4.1.md) added optional OpenCV image checks for render quality, visual differences and silhouettes.
 - [v0.4.0](../RELEASES/v0.4.0.md) added motion verification, surface-contact checks and an opt-in delivery gate.

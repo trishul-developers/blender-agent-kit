@@ -402,7 +402,7 @@
           "type": "string",
           "minLength": 1,
           "default": "flexion",
-          "description": "Axis on every member joint whose signed value (plus bind_pose_flexion_deg for non-straight neutrals) is the absolute flexion in degrees."
+          "description": "Signed flexion axis on every member. Bind-relative measurements add bind_pose_flexion_deg when supplied; explicit neutrals use the current relative rotation without adding bind flexion."
         },
         "min_total_flexion_deg": {
           "type": "number",

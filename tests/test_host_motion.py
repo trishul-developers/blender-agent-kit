@@ -509,7 +509,7 @@ class MotionSchemaAndMathTests(unittest.TestCase):
                 "axes": [{"name": "flexion", "component": "swing_x", "sign": 1.0,
                           "working_range_deg": [0.0, 120.0], "outer_bound_deg": [0.0, 140.0]}],
             }
-        profile["joints"]["finger_mcp"]["max_rotation_per_tick_deg"] = 15.0
+        profile["joints"]["finger_mcp"]["max_rotation_per_tick_deg"] = 18.0
         profile["joints"]["finger_mcp"]["tick_rate_hz"] = 90.0
         profile["finger_chains"] = {"index_L": {
             "joints": {"mcp": "finger_mcp", "pip": "finger_pip", "dip": "finger_dip"},
@@ -564,7 +564,7 @@ class MotionSchemaAndMathTests(unittest.TestCase):
         rows = mc.evaluate_finger_chains(profile, results)
         self.assertIn("finger_hyperstraight", [r["code"] for r in rows])
         self.assertEqual(results["finger_mcp"]["flexion_deg"], 0.0)
-        self.assertEqual(results["finger_mcp"]["max_rotation_per_tick_deg"], 15.0)
+        self.assertEqual(results["finger_mcp"]["max_rotation_per_tick_deg"], 18.0)
         self.assertEqual(results["finger_mcp"]["tick_rate_hz"], 90.0)
         self.assertEqual(results["finger_mcp"]["finger_chain_id"], "index_L")
         self.assertEqual(results["finger_pip"]["phalanx_role"], "pip")
@@ -583,6 +583,40 @@ class MotionSchemaAndMathTests(unittest.TestCase):
         res = mc.evaluate_joint_from_quats(profile["joints"]["finger_mcp"], q)
         self.assertAlmostEqual(res["rotation_deg"], 48.0, places=5)
         self.assertAlmostEqual(mc.quat_angle_deg_xyzw(res["delta_q_xyzw"], (0.0, 0.0, 0.0, 1.0)), 48.0, places=5)
+
+    def test_finger_neutral_and_thresholds(self):
+        axis = (1, 0, 0)
+        chain = {"joints": {"mcp": "a", "pip": "b"}, "min_total_flexion_deg": 40}
+        for neutral, current, minimum in [(0, 5, 40), (10, 5, 40), (0, 15, 30)]:
+            chain["min_total_flexion_deg"] = minimum
+            joint = {"neutral_mode": "explicit_quat", "bind_pose_flexion_deg": 25,
+                     "neutral_quat_blender_xyzw": mc.quat_from_axis_angle_xyzw(axis, neutral),
+                     "axes": [{"name": "flexion", "component": "swing_x"}]}
+            profile = {"joints": dict.fromkeys("ab", joint), "finger_chains": {"index": chain}}
+            q = mc.quat_from_axis_angle_xyzw(axis, current - neutral)
+            results = {j: {"status": "pass", "angles_deg": {"flexion": mc.swing_twist_y_deg(q)["swing_x_deg"]},
+                           "delta_q_xyzw": q} for j in "ab"}
+            rows = mc.evaluate_finger_chains(profile, results)
+            self.assertAlmostEqual(results["a"]["flexion_deg"], current)
+            self.assertEqual([r["code"] for r in rows], ["finger_hyperstraight"] if current == 5 else [])
+
+    def test_finger_endpoints_elapsed_time_and_independent_coverage(self):
+        clip = {"name": "Curl", "finger_rotation_limits": {"a": 45, "b": 45}}
+        caps = mv.resolve_finger_rotation_caps(clip, {"joints": {"a": {}, "b": {}}})
+        q = mc.quat_from_axis_angle_xyzw((1, 0, 0), 45)
+        data = {i: {"time_s": i / 30, "joint_eval": {"joints": {j: {"delta_q_xyzw": v} for j in "ab"}}}
+                for i, v in enumerate([(0, 0, 0, 1), q, tuple(-x for x in q)])}
+        sample = {"frames": list(data), "frame_data": data, "finger_caps": caps, "source_fps": 30}
+        failures, missing = [], []
+        report = mv._finger_continuity("test", clip, sample, failures, missing)
+        self.assertEqual((failures, missing, report["pairs_checked"]), ([], [], 4))
+        self.assertAlmostEqual(report["max_deg_per_tick"], 45)
+        del data[2]["joint_eval"]["joints"]["b"]
+        data[2]["joint_eval"]["joints"]["a"]["delta_q_xyzw"] = (0, 0, 0, 1)
+        data[2]["time_s"] = 1.5 / 30
+        mv._finger_continuity("test", clip, sample, failures, missing)
+        self.assertEqual((failures[0]["target"], failures[0]["frame"], failures[0]["measured"]), ("a", 2, 90))
+        self.assertEqual((missing[0]["target"], missing[0]["code"]), ("b", "finger_check_incomplete"))
 
     def test_motion_buffer_sleeve_proxy_loader_and_schedule(self):
         from copy import deepcopy
@@ -689,16 +723,22 @@ class MotionSchemaAndMathTests(unittest.TestCase):
             open_pair["surface_pairs"][0]["penetration"] = "none"
             open_pair["clips"][0]["surface_intervals"][3]["tolerances"] = {
                 "min_clearance_mm": 0, "max_crossings": 0}
+            # The buffered grip has no depth solid now. It needs its own
+            # boundary check; clearance on another interval does not cover it.
+            rejects(open_pair, "buffer_ticks")
+            open_pair["clips"][0]["surface_intervals"][0]["tolerances"]["max_crossings"] = 0
             self.assertEqual(load(open_pair)["spec_id"], "neutral_contact")
             open_pair["surface_pairs"][0]["proxy_surface"] = deepcopy(base["surface_pairs"][0]["surface"])
             rejects(open_pair, "no depth solid")
 
             # Action-specific finger caps validate per clip.
             capped = deepcopy(base)
-            capped["clips"][0]["finger_rotation_limits"] = {"finger_mcp": 15.0}
+            capped["clips"][0]["finger_rotation_limits"] = {"finger_mcp": 18.0}
             capped["clips"][0]["max_finger_rotation_per_tick_deg"] = 20.0
             self.assertEqual(load(capped)["spec_id"], "neutral_contact")
-            capped["clips"][0]["finger_rotation_limits"] = {"": 15.0}
+            capped["clips"][0]["finger_rotation_limits"] = {"": 18.0}
+            rejects(capped, "finger_rotation_limits")
+            capped["clips"][0]["finger_rotation_limits"] = {}
             rejects(capped, "finger_rotation_limits")
             capped = deepcopy(base)
             capped["clips"][0]["max_finger_rotation_per_tick_deg"] = -1
@@ -732,6 +772,11 @@ class MotionSchemaAndMathTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             blend = Path(tmpdir) / "rig.blend"
             blend.write_bytes(b"placeholder")
+            limits = Path(tmpdir) / "limits.json"
+            limits.write_text(json.dumps(_synthetic_profile()), encoding="utf-8")
+            motion = Path(tmpdir) / "motion.json"
+            motion.write_text(json.dumps({"schema_version": "1.1", "spec_id": "test", "clips": [
+                {"name": "Walk", "type": "one_shot", "frame_start": 1, "frame_end": 2}]}), encoding="utf-8")
             calls = []
 
             def fake(module_name, **kwargs):
@@ -743,7 +788,9 @@ class MotionSchemaAndMathTests(unittest.TestCase):
                 if module_name == "shared.exporter":
                     return {"status": "ok", "artifacts": {"export": str(Path(tmpdir) / "rig.fbx")}}
                 if module_name == "shared.motion_verify":
-                    return {"status": "ok", "passed": True, "first_failure": None}
+                    report = {"clips": {"Walk": {"passed": True, "frames_evaluated": 2}}}
+                    return {"status": "ok", "passed": True, "first_failure": None,
+                            "source_report": report, "fbx_roundtrip": {"motion_report": report}}
                 raise AssertionError(module_name)
 
             with patch.object(deliver, "run_blender_module", side_effect=fake):
@@ -751,8 +798,8 @@ class MotionSchemaAndMathTests(unittest.TestCase):
                     blend_file=str(blend),
                     out_dir=str(Path(tmpdir) / "out"),
                     no_review=True,
-                    joint_limits="limits.json",
-                    motion_spec="motion.json",
+                    joint_limits=str(limits),
+                    motion_spec=str(motion),
                     kit_root=ROOT,
                 )
             self.assertEqual(out["status"], "ok")

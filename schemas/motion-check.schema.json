@@ -20,6 +20,18 @@
     "description": {
       "type": "string"
     },
+    "units": {
+      "type": "object",
+      "description": "Optional explicit confirmation of the field units. No implicit unit conversion.",
+      "required": ["length", "time", "angle", "distance_tolerance"],
+      "additionalProperties": false,
+      "properties": {
+        "length": {"const": "m"},
+        "time": {"const": "s"},
+        "angle": {"const": "deg"},
+        "distance_tolerance": {"const": "mm"}
+      }
+    },
     "armature_name": {
       "type": [
         "string",
@@ -183,7 +195,7 @@
         "frame_start": {"type": "number"},
         "frame_end": {"type": "number"},
         "required": {"type": "boolean", "default": true},
-        "buffer_ticks": {"type": "integer", "minimum": 0, "default": 0, "description": "Also evaluate penetration on source frames in [frame_start-buffer_ticks, frame_end+buffer_ticks] (clamped to the clip). Gap, drift and twist stay gated only inside the declared window, so approach/withdrawal frames cannot false-fail on distance while handover clipping still fails."},
+        "buffer_ticks": {"type": "integer", "minimum": 0, "default": 0, "description": "Extend the interval on both sides by source frames, clamped to the clip. Check declared depth, crossings and clearance throughout; loaded gap, drift and twist apply only inside the declared window."},
         "rigid_sleeve": {"type": "boolean", "default": false, "description": "Marks a rigid sleeve/pouch collision pair (e.g. glove vs belt sleeve). Requires bidirectional penetration (both) on the pair so sleeve overlaps are caught in both directions."},
         "allowed_motion": {
           "type": "object", "required": ["mode"], "additionalProperties": false,
@@ -706,6 +718,7 @@
         },
         "finger_rotation_limits": {
           "type": "object",
+          "minProperties": 1,
           "additionalProperties": {"type": "number", "exclusiveMinimum": 0},
           "description": "Action-specific per-joint finger rotation caps (deg/tick) for this clip, overriding profile caps."
         },

@@ -4,10 +4,23 @@ from __future__ import annotations
 import math
 from pathlib import Path
 
-from shared.motion_schema import load_schema_instance
+from shared.motion_schema import read_motion_json, validate_motion_schema
 
 _SCHEMA = Path(__file__).resolve().parents[1] / "schemas" / "motion-check.schema.json"
 LOADED = frozenset(("grip", "support", "transfer"))
+
+
+class MissingSurfaceEvidence(ValueError):
+    """A pair cannot be evaluated, even before scene sampling."""
+
+    def __init__(self, pair, field, clips):
+        self.pair = pair
+        self.field = field
+        self.references = [(clip.get("name"), interval) for clip in clips if isinstance(clip, dict)
+                           and isinstance(clip.get("surface_intervals"), list)
+                           for interval in clip["surface_intervals"]
+                           if isinstance(interval, dict) and interval.get("pair") == pair.get("id")]
+        super().__init__(f"Surface pair {pair.get('id')!r} requires {field}")
 
 
 def _index(items, key, label):
@@ -44,7 +57,17 @@ def _geometry(geometry, label):
 
 
 def load_motion_spec(path):
-    spec = load_schema_instance(path, _SCHEMA, "Motion check spec")
+    spec = read_motion_json(path)
+    if isinstance(spec, dict) and isinstance(spec.get("surface_pairs"), list):
+        for pair in spec["surface_pairs"]:
+            if isinstance(pair, dict):
+                for field in ("calibration", "subject", "surface"):
+                    if not pair.get(field) or (field == "calibration" and not str(pair[field]).strip()):
+                        raise MissingSurfaceEvidence(pair, field, spec["clips"] if isinstance(spec.get("clips"), list) else [])
+    try:
+        validate_motion_schema(spec, read_motion_json(_SCHEMA))
+    except ValueError as exc:
+        raise ValueError(f"Motion check spec: {exc}") from exc
     contacts = _index(spec.get("contacts", []), "id", "contact id")
     pairs = _index(spec.get("surface_pairs", []), "id", "surface pair id")
     clips = _index(spec["clips"], "name", "clip name")
@@ -66,8 +89,6 @@ def load_motion_spec(path):
                     "reimport_proxy_subject", "reimport_proxy_surface"):
             if key in pair:
                 _geometry(pair[key], f"{pair_id}.{key}")
-        if not pair["calibration"].strip():
-            raise ValueError(f"Surface pair {pair_id!r} has no calibration identity")
         plane = pair["penetration"] == "plane"
         if any((pair[key]["kind"] == "plane") != plane for key in ("surface", "reimport_surface") if key in pair):
             raise ValueError(f"Surface pair {pair_id!r}: plane geometry and plane penetration must be declared together")
@@ -141,10 +162,13 @@ def load_motion_spec(path):
                     raise ValueError(f"Interval {iid!r}: clearance requires {sorted(base_tol)} (max_crossings optional, or a crossing-only check); allowed_motion is for loaded roles")
             if "max_crossings" in tol and penetration == "plane":
                 raise ValueError(f"Interval {iid!r}: crossing checks need finite surfaces, not a plane")
-            if interval.get("buffer_ticks", 0) and penetration != "none" and "max_penetration_mm" not in tol:
-                raise ValueError(f"Interval {iid!r}: buffer_ticks frames gate penetration only and require max_penetration_mm")
-            if interval.get("rigid_sleeve") and penetration != "both":
-                raise ValueError(f"Interval {iid!r}: rigid-sleeve collision requires bidirectional penetration (both)")
+            if interval.get("buffer_ticks") and not (
+                "max_crossings" in tol or "min_clearance_mm" in tol or
+                (penetration != "none" and "max_penetration_mm" in tol)
+            ):
+                raise ValueError(f"Interval {iid!r}: buffer_ticks needs a depth, crossing or clearance check")
+            if interval.get("rigid_sleeve") and (penetration != "both" or "max_penetration_mm" not in tol):
+                raise ValueError(f"Interval {iid!r}: rigid-sleeve collision requires bidirectional penetration (both) and max_penetration_mm")
         for transfer in clip.get("transfers", []):
             a, b = (intervals.get(transfer[k]) for k in ("from", "to"))
             if (not a or not b or a["pair"] == b["pair"] or any(

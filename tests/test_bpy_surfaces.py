@@ -168,6 +168,48 @@ def run():
         assert good["clips"]["Placement"]["duration_s"] == round(3.2 / 24, 9)
         passed += 1
 
+        # The same box is supported by two pairs at the handover. A third
+        # pair must stay clear, including the tick before its declared phase.
+        trial = copy.deepcopy(spec)
+        clip = trial["clips"][0]
+        clip.update(sample_rate_hz=24, sample_step=4)
+        trial["surface_pairs"].append({
+            "id": "strap_box", "item": "box", "side": "left", "calibration": "strap-r1",
+            "subject": {"kind": "patch", "track": "strap",
+                        "vertices_m": [[0, -.02, .08], [0, .02, .08], [0, 0, .13]],
+                        "triangles": [[0, 1, 2]]},
+            "surface": copy.deepcopy(trial["surface_pairs"][0]["surface"]),
+            "reference_space": "surface", "penetration": "none"})
+        clip["surface_intervals"].append({
+            "id": "strap", "pair": "strap_box", "phase": "receive", "role": "clearance",
+            "frame_start": 3, "frame_end": 4.2, "buffer_ticks": 2, "tolerances": {"max_crossings": 0}})
+        clip["object_tracks"]["strap"] = [
+            {"time_s": t / 24, "translation_m": [x, 0, 0], "rotation_xyzw": [0, 0, 0, 1]}
+            for t, x in [(0, -.4), (3.2, -.2)]]
+        clean = _evaluate(doc, trial)
+        assert clean["passed"], clean
+        _write(path / "clean_transfer.json", clean)
+        clip["object_tracks"]["strap"][1]["translation_m"][0] = .88
+        crossed = _evaluate(doc, trial)
+        assert not crossed["passed"] and crossed["clips"]["Placement"]["transfers"][0]["status"] == "pass"
+        hit = crossed["first_failure"]
+        assert (hit["pair"], hit["item"], hit["side"], hit["phase"]) == ("strap_box", "box", "left", "receive"), hit
+        assert hit["frame"] == 2 and abs(hit["time_s"] - 1 / 24) < 1e-6, hit
+        assert hit["measured"] > hit["threshold"] == 0 and hit["units"] == "count", hit
+        _write(path / "strap_crossing.json", crossed)
+        # Remove the coincident receiver boundary to isolate source-tick scheduling.
+        clip["surface_intervals"][1]["frame_start"] = 2.1
+        assert _evaluate(doc, trial)["first_failure"]["frame"] == 2
+        del trial["surface_pairs"][-1]["calibration"]
+        unknown = _evaluate(doc, trial)
+        assert not unknown["passed"] and unknown["unverified"][0]["code"] == "missing_surface_calibration"
+        _write(path / "missing_calibration.json", unknown)
+        sleeve = copy.deepcopy(spec)
+        sleeve["surface_pairs"][0]["penetration"] = "both"
+        sleeve["clips"][0]["surface_intervals"][2].update(role="flight", rigid_sleeve=True)
+        assert _evaluate(doc, sleeve)["first_failure"]["code"] == "invalid_motion_input"
+        passed += 1
+
         for v in pad.data.vertices:
             v.co.z += .035
         pad.data.update()
@@ -422,7 +464,7 @@ def run():
                           "working_range_deg": [0.0, 120.0], "outer_bound_deg": [0.0, 140.0]}],
             }
             if cap:
-                joint.update(max_rotation_per_tick_deg=15.0, tick_rate_hz=90.0)
+                joint.update(max_rotation_per_tick_deg=18.0, tick_rate_hz=90.0)
             return joint
 
         finger_profile_path = _write(path / "finger_limits.json", {
@@ -471,6 +513,7 @@ def run():
         bad = _finger_run([(1, (20, 40, 50)), (2, (68, 40, 50)), (3, (68, 40, 50))])
         assert not bad["passed"] and bad["first_failure"]["code"] == "finger_rotation_per_tick_exceeded", bad
         assert bad["clips"]["FingerTest"]["finger_continuity"]["worst_joint"] == "finger_mcp", bad
+        _write(path / "finger_snap.json", bad)
         # The same snap passes under an action-specific clip cap (60 deg/tick).
         override_spec = copy.deepcopy(finger_spec)
         override_spec["clips"][0]["finger_rotation_limits"] = {"finger_mcp": 60.0}
@@ -481,6 +524,24 @@ def run():
         spread = _finger_run([(1, (20, 40, 50)), (5, (68, 40, 50))])
         assert spread["passed"], spread
         assert abs(spread["clips"]["FingerTest"]["finger_continuity"]["max_deg_per_tick"] - 12) < 0.25, spread
+        capped = copy.deepcopy(finger_spec)
+        clip = capped["clips"][0]
+        del clip["requested_joints"]
+        clip["finger_rotation_limits"] = {"finger_mcp": 18}
+        assert _evaluate(doc, capped)["first_failure"]["code"] == "missing_joint_profile"
+        clip["finger_rotation_limits"] = {"typo": 18}
+        assert _evaluate(doc, capped, joint_limits=finger_profile_path)["first_failure"]["code"] == "incomplete_finger_check"
+        clip["finger_rotation_limits"] = {"finger_mcp": 18}
+        capped["joint_limits_checks"] = {"enabled": False}
+        assert _evaluate(doc, capped, joint_limits=finger_profile_path)["first_failure"]["code"] == "conflicting_joint_checks"
+        del capped["joint_limits_checks"]
+        clip["requested_joints"] = ["finger_pip"]
+        assert _evaluate(doc, capped, joint_limits=finger_profile_path)["first_failure"]["code"] == "incomplete_finger_check"
+        del clip["requested_joints"]
+        clip["frame_end"] = 1
+        empty = _evaluate(doc, capped, joint_limits=finger_profile_path)
+        assert not empty["passed"] and any(r["code"] == "finger_check_incomplete" for r in empty["unverified"]), empty
+        assert not mv.run(joint_limits=finger_profile_path)["passed"]
         bad = _finger_run([(1, (80, 10, 50)), (3, (80, 10, 50))])
         assert not bad["passed"] and any(r["code"] == "finger_flexion_ratio_breach" for r in bad["failures"]), bad
         passed += 1
@@ -508,6 +569,31 @@ def run():
             return strap_spec
 
         _example_scene()
+        # Cross the diagonals of both triangulated squares at the same point.
+        # Edge contact at the outer boundary and coplanar overlap are not cuts.
+        squares = _strap_spec(False)
+        pair = squares["surface_pairs"][0]
+        squares["clips"][0]["surface_intervals"][0]["tolerances"] = {"max_crossings": 0}
+        triangles = [[0, 1, 2], [0, 2, 3]]
+        pair["surface"] = {"kind": "patch", "vertices_m": [[-1,-1,0], [1,-1,0], [1,1,0], [-1,1,0]],
+                           "triangles": triangles}
+        for x, depth, expected in [(0, "none", False), (.001, "both", False), (1, "none", True)]:
+            pair["penetration"] = depth
+            pair["subject"] = {"kind": "patch", "vertices_m": [[x,-1,-1], [x,1,-1], [x,1,1], [x,-1,1]],
+                               "triangles": triangles}
+            result = _evaluate(doc, squares)
+            assert result["passed"] == expected, result["first_failure"]
+            if not expected:
+                assert result["first_failure"]["code"] == "surface_crossing", result["first_failure"]
+        pair["subject"] = pair["surface"]
+        assert _evaluate(doc, squares)["passed"]
+        pair["subject"] = {"kind": "patch", "vertices_m": [[0,-1,-1], [0,1,-1], [0,1,1], [0,-1,1]],
+                           "triangles": triangles}
+        pair["surface"] = {"kind": "patch",
+                           "vertices_m": [[x, y, 0] for y in (-1, 1) for x in (-1, 0, 1)],
+                           "triangles": [[0,1,4], [0,4,3], [1,2,5], [1,5,4]]}
+        assert _evaluate(doc, squares)["first_failure"]["code"] == "surface_crossing"
+        passed += 1
         clean = _evaluate(doc, _strap_spec(False))
         assert clean["passed"], clean
         crossed = _evaluate(doc, _strap_spec(True))
@@ -591,6 +677,7 @@ def run():
         if out := os.environ.get("BAK_SURFACE_TEST_EVIDENCE"):
             root = Path(out)
             root.mkdir(parents=True, exist_ok=True)
-            for file in ("motion_good.json", "motion_bad.json", "deliver_good.json", "deliver_bad.json"):
+            for file in ("motion_good.json", "motion_bad.json", "deliver_good.json", "deliver_bad.json",
+                         "clean_transfer.json", "strap_crossing.json", "missing_calibration.json", "finger_snap.json"):
                 (root / file).write_bytes((path / file).read_bytes())
     return {"status": "ok", "tests_passed": passed}

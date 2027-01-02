@@ -25,6 +25,33 @@ def _entrypoint():
 
 
 class DeliverTests(unittest.TestCase):
+    def test_motion_success_flag_cannot_replace_finger_measurements(self):
+        from tests.test_host_motion import _synthetic_profile
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            blend, spec, profile = root / "a.blend", root / "motion.json", root / "limits.json"
+            blend.touch()
+            profile.write_text(json.dumps(_synthetic_profile()), encoding="utf-8")
+            spec.write_text(json.dumps({"schema_version": "1.1", "spec_id": "test", "clips": [{
+                "name": "Lift", "type": "one_shot", "frame_start": 1, "frame_end": 3,
+                "finger_rotation_limits": {"hinge_joint": 12}}]}), encoding="utf-8")
+            evidence = {"pairs_checked": 2, "frames_covered": 3, "max_deg_per_tick": 10}
+            for measurements, valid in [(None, False), ({}, False), (dict(evidence, pairs_checked=1), False),
+                                        (dict(evidence, max_deg_per_tick=None), False), (evidence, True)]:
+                row = {"passed": True, "frames_evaluated": 3}
+                if measurements is not None:
+                    row["finger_continuity"] = {"joints": {"hinge_joint": measurements}}
+                result = {"status": "ok", "passed": True, "source_report": {"clips": {"Lift": row}}}
+                with patch.object(deliver, "run_blender_module", side_effect=[
+                    {"status": "ok", "inventory": {}}, {"status": "ok", "passed": True}, result
+                ]):
+                    report = deliver.run(blend_file=str(blend), kit_root=ROOT, out_dir=str(root / "out"),
+                                         no_review=True, no_export=True, motion_spec=str(spec), joint_limits=str(profile))
+                self.assertEqual(report["motion_gate"]["passed"], valid, report)
+                if not valid:
+                    self.assertEqual(report["motion_gate"]["first_failure"]["code"], "incomplete_motion_evidence")
+
     def test_qa_failure_skips_review_and_export(self):
         with tempfile.TemporaryDirectory() as directory:
             blend = Path(directory) / "asset.blend"

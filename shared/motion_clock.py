@@ -52,6 +52,20 @@ def sample_schedule(clip, fps, density, keys, references):
     spans += [interval_window(clip, c) for c in clip.get("surface_intervals", [])]
     # Exact declarations win over float32 key times and floating-point grid approximations.
     planned = sorted({lo, hi, *(v for ab in spans for v in ab)})
+    # Density is a review preference, not permission to skip a handover
+    # tick. Merge overlapping windows before expanding the source grid.
+    transfers = {t[k] for t in clip.get("transfers", []) for k in ("from", "to")}
+    windows = sorted(interval_window(clip, c) for c in clip.get("surface_intervals", [])
+                     if c.get("buffer_ticks") or c.get("rigid_sleeve") or c["id"] in transfers
+                     or c["role"] == "transfer" or "max_crossings" in c.get("tolerances", {}))
+    ticks = []
+    for a, b in windows:
+        start = max(math.ceil(a), ticks[-1] + 1 if ticks else math.ceil(a))
+        end = math.floor(b)
+        if len(ticks) + end - start + 1 > 200_000:
+            raise ValueError(f"Clip {clip['name']!r} exceeds the 200,000-point surface tick budget")
+        ticks.extend(range(start, end + 1))
+    planned = sorted(set(planned).union(ticks))
     regular = [lo + i * step for i in range(1, int(count) + 1) if lo + i * step < hi - FRAME_EPS]
     from bisect import bisect_left, bisect_right
 

@@ -1,6 +1,7 @@
 {
   "schema_version": "1.1",
   "spec_id": "neutral_contact",
+  "units": {"length": "m", "time": "s", "angle": "deg", "distance_tolerance": "mm"},
   "description": "Synthetic pad holds a rigid box, hands it over, then lifts away.",
   "armature_name": "ExampleRig",
   "sample_rate_hz": 120,
