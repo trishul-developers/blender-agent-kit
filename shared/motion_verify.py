@@ -7,7 +7,7 @@ import statistics
 from pathlib import Path
 from typing import Any
 
-from shared.motion_clock import FRAME_EPS, action_keys, reference_frames, sample_schedule, scene_fps, set_frame
+from shared.motion_clock import FRAME_EPS, action_keys, interval_window, reference_frames, sample_schedule, scene_fps, set_frame
 from shared.motion_constraints import (
     Vec3,
     evaluate_armature_pose,
@@ -555,7 +555,8 @@ def _first_issue(failures, unverified, warnings=()):
     )
 
 
-def _surface_reports(stage, clip, frames, data):
+def _surface_reports(stage, clip, frames, data, pairs=None):
+    pairs = pairs or {}
     intervals, pair_reports = {}, {}
     failures, unverified, diagnostics = [], [], []
     for idx, interval in enumerate(clip.get("surface_intervals", [])):
@@ -564,6 +565,9 @@ def _surface_reports(stage, clip, frames, data):
         role = interval["role"]
         lo, hi = interval["frame_start"], interval["frame_end"]
         thresholds = interval.get("tolerances", {})
+        buffer = interval.get("buffer_ticks", 0) or 0
+        eff_lo, eff_hi = interval_window(clip, interval)
+        pair_pen = (pairs.get(pair) or {}).get("penetration")
         if role in LOADED:
             checks = [
                 ("gap_mm", "max_gap_mm", "surface_gap", "mm", False),
@@ -578,7 +582,11 @@ def _surface_reports(stage, clip, frames, data):
             ]
         else:
             checks = []
-        scheduled = [f for f in frames if lo <= f <= hi]
+        if pair_pen == "none":
+            checks = [c for c in checks if c[0] != "penetration_mm"]
+        if "max_crossings" in thresholds:
+            checks.append(("crossing_count", "max_crossings", "surface_crossing", "count", False))
+        scheduled = [f for f in frames if eff_lo <= f <= eff_hi]
         worst, issues = {}, {}
         covered = {key: 0 for key, *_ in checks}
 
@@ -591,7 +599,7 @@ def _surface_reports(stage, clip, frames, data):
                 "pair": pair, "interval": name, "role": role, "required": required,
             }
 
-        if checks and not (lo in scheduled and hi in scheduled):
+        if checks and not (eff_lo in scheduled and eff_hi in scheduled):
             issues["surface_interval_uncovered"] = record(
                 None, "surface_interval_uncovered", len(scheduled), None, "samples",
                 "Required surface interval endpoints were not sampled.")
@@ -601,6 +609,9 @@ def _surface_reports(stage, clip, frames, data):
                 code = issue["code"]
                 issues.setdefault(code, record(f, code, message=issue["message"]))
             for key, threshold_key, code, units, minimum in checks:
+                if not lo <= f <= hi and (key in ("drift_mm", "twist_deg")
+                                          or (key == "gap_mm" and role in LOADED)):
+                    continue  # Buffer: penetration/crossing/clearance always gate.
                 value = row.get("metrics", {}).get(key)
                 if value is None or not math.isfinite(value):
                     if not row.get("issues"):
@@ -616,13 +627,19 @@ def _surface_reports(stage, clip, frames, data):
                         "excess": excess, "violated": excess > (1e-4 if units == "mm" else 1e-5),
                     }
         coverage = {"scheduled": len(scheduled), "measured": covered,
-                    "boundaries_sampled": lo in scheduled and hi in scheduled, "frame_range": [lo, hi]}
+                    "boundaries_sampled": eff_lo in scheduled and eff_hi in scheduled,
+                    "frame_range": [eff_lo, eff_hi], "declared_frame_range": [lo, hi],
+                    "buffer_ticks": buffer,
+                    "buffer_clamped": bool(buffer) and (eff_lo > lo - buffer or eff_hi < hi + buffer)}
         breached = [r for r in worst.values() if r["violated"]]
         for row in [*worst.values(), *issues.values()]:
             row["coverage"] = coverage
         status = ("fail" if breached else "unverified" if issues else "pass") if checks else "exempt"
         report = {"status": status, "required": required, "pair": pair, "phase": interval["phase"],
-                  "role": role, "coverage": coverage, "worst": worst, "unverified": list(issues.values())}
+                  "side": (pairs.get(pair) or {}).get("side"), "item": (pairs.get(pair) or {}).get("item"),
+                  "role": role, "buffer_ticks": buffer,
+                  "rigid_sleeve": bool(interval.get("rigid_sleeve", False)),
+                  "coverage": coverage, "worst": worst, "unverified": list(issues.values())}
         intervals[name] = report
         summary = pair_reports.setdefault(pair, {"status": "exempt", "passed": True, "intervals": [], "worst": {}})
         summary["intervals"].append(name)
@@ -773,7 +790,8 @@ def _evaluate_sampled_motion(
         clip_warn_start = len(warnings)
         clip_unverified_start = len(unverified)
         seen_unverified: set[tuple[str, str]] = set()
-        intervals, pairs, transfers, bad, unknown, optional = _surface_reports(stage, clip_spec, frames, fdata)
+        pair_index = {p["id"]: p for p in spec.get("surface_pairs", [])}
+        intervals, pairs, transfers, bad, unknown, optional = _surface_reports(stage, clip_spec, frames, fdata, pair_index)
         failures.extend(bad)
         unverified.extend(unknown)
         diagnostics.extend(optional)
@@ -923,6 +941,67 @@ def _evaluate_sampled_motion(
                         measured=item["measured"], threshold=item["threshold"], units=item["units"],
                         message=item["message"],
                     ), "required": item.get("required", True)})
+
+        # 2b2. Finger per-tick rotation caps on joint-local delta quaternions.
+        # Caps ride on each joint_eval entry (see evaluate_armature_pose), so
+        # fingers are gated even when excluded from motion_bones velocity checks.
+        finger_peak = 0.0
+        finger_worst_joint = None
+        finger_worst_frame = None
+        finger_pairs = 0
+        finger_saw_cap = False
+        finger_map = clip_spec.get("finger_rotation_limits") or {}
+        finger_default = clip_spec.get("max_finger_rotation_per_tick_deg")
+        for idx in range(1, len(frames)):
+            fp, fc = frames[idx - 1], frames[idx]
+            prev_je = fdata[fp].get("joint_eval")
+            cur_je = fdata[fc].get("joint_eval")
+            if not prev_je or not cur_je:
+                continue
+            dt = fdata[fc]["time_s"] - fdata[fp]["time_s"]
+            if dt <= 0:
+                continue
+            prev_joints = prev_je.get("joints") or {}
+            for jname, cur_entry in (cur_je.get("joints") or {}).items():
+                # Action-specific clip caps override profile joint/chain caps.
+                # The clip-wide default only retunes joints that carry a
+                # profile cap; the per-joint map may cap a joint on its own.
+                entry_cap = cur_entry.get("max_rotation_per_tick_deg")
+                if jname in finger_map:
+                    cap = float(finger_map[jname])
+                elif entry_cap is not None and finger_default is not None:
+                    cap = float(finger_default)
+                else:
+                    cap = entry_cap
+                if cap is None:
+                    continue
+                finger_saw_cap = True
+                prev_q = (prev_joints.get(jname) or {}).get("delta_q_xyzw")
+                cur_q = cur_entry.get("delta_q_xyzw")
+                if prev_q is None or cur_q is None:
+                    continue
+                tick_rate = cur_entry.get("tick_rate_hz") or sample.get("source_fps") or rate
+                ticks = dt * float(tick_rate)
+                if ticks <= 0:
+                    continue
+                per_tick = quat_angle_deg_xyzw(prev_q, cur_q) / ticks
+                finger_pairs += 1
+                if per_tick > finger_peak:
+                    finger_peak, finger_worst_joint, finger_worst_frame = per_tick, jname, fc
+                if per_tick > float(cap):
+                    failures.append(_failure_record(
+                        stage=stage, clip=cname, phase=phase, frame=fc, time_s=fdata[fc]["time_s"],
+                        target=jname, check="finger_continuity", code="finger_rotation_per_tick_exceeded",
+                        measured=per_tick, threshold=float(cap), units="deg/tick",
+                        message=f"Joint {jname!r} rotated {per_tick:.2f} deg/tick > {float(cap):g} deg/tick.",
+                    ))
+
+        if finger_saw_cap and not finger_pairs and len(frames) >= 2:
+            unverified.append(_failure_record(
+                stage=stage, clip=cname, phase=phase, frame=frames[0], time_s=0.0,
+                target=sample.get("action_name", cname), check="finger_continuity",
+                code="finger_check_incomplete", measured=0, threshold=1, units="pairs",
+                message="Finger rotation caps are declared but no consecutive sampled pair could be measured."))
 
         # 2c. Velocity and vector step changes on the actual elapsed clock
         motion_bones = clip_spec.get("motion_bones") or list(fdata[f0]["local_quats"].keys())
@@ -1187,6 +1266,13 @@ def _evaluate_sampled_motion(
             "max_linear_velocity_step_m_s": round(peak_linear_step, 6),
             "continuity": continuity_metrics,
         }
+        if finger_pairs:
+            clip_reports[cname]["finger_continuity"] = {
+                "max_deg_per_tick": round(finger_peak, 4),
+                "worst_joint": finger_worst_joint,
+                "worst_frame": finger_worst_frame,
+                "pairs_checked": finger_pairs,
+            }
 
     status = "fail" if failures or strict_warnings and warnings else "unverified" if _blocking(unverified) else "pass"
     return {
@@ -1773,6 +1859,19 @@ def run(
         return _preflight_error("conflicting_joint_checks", "Requested joints conflict with joint_limits_checks.enabled=false.")
     if not profile and (limits.get("enabled") is True or requested):
         return _preflight_error("missing_joint_profile", "Requested joint checks require --joint-limits.")
+    if profile and spec and profile.get("finger_chains"):
+        # An incomplete required finger check must not pass silently: when a
+        # clip selects joints explicitly, every declared chain member is required.
+        for c in spec["clips"]:
+            req = list(limits.get("requested_joints") or []) + list(c.get("requested_joints") or [])
+            if not req:
+                continue
+            missing = [j for chain in profile["finger_chains"].values()
+                       for j in (chain.get("joints") or {}).values() if j not in req]
+            if missing:
+                return _preflight_error(
+                    "incomplete_finger_check",
+                    f"Clip {c['name']!r} joint check omits finger chain joint(s): {', '.join(sorted(set(missing)))}.")
     selectors = {name for name in ((spec or {}).get("armature_name"), pin.get("armature_name")) if name}
     if len(selectors) > 1:
         return _preflight_error("conflicting_armatures", "Motion spec and rig pin select different source armatures.")

@@ -493,6 +493,221 @@ class MotionSchemaAndMathTests(unittest.TestCase):
         self.assertTrue(report["passed"], report)
         self.assertEqual(report["total"], 3)
 
+    def test_finger_chain_loader_and_evaluation(self):
+        from copy import deepcopy
+
+        profile = deepcopy(_synthetic_profile())
+        parents = {"finger_mcp": ("wrist_L", "phalanx1_L"), "finger_pip": ("phalanx1_L", "phalanx2_L"),
+                   "finger_dip": ("phalanx2_L", "phalanx3_L")}
+        for name, (parent, child) in parents.items():
+            profile["joints"][name] = {
+                "parent_bone": parent,
+                "child_bone": child,
+                "measure_type": "hinge_from_straight",
+                "neutral_mode": "straight_limb",
+                "calibration_status": "calibrated",
+                "axes": [{"name": "flexion", "component": "swing_x", "sign": 1.0,
+                          "working_range_deg": [0.0, 120.0], "outer_bound_deg": [0.0, 140.0]}],
+            }
+        profile["joints"]["finger_mcp"]["max_rotation_per_tick_deg"] = 15.0
+        profile["joints"]["finger_mcp"]["tick_rate_hz"] = 90.0
+        profile["finger_chains"] = {"index_L": {
+            "joints": {"mcp": "finger_mcp", "pip": "finger_pip", "dip": "finger_dip"},
+            "min_total_flexion_deg": 20.0,
+            "min_ratio_to_proximal": 0.3,
+            "require_distal_non_decreasing": True,
+        }}
+
+        try:
+            import jsonschema  # noqa: F401
+        except ImportError:
+            pass
+        else:
+            jl_schema = json.loads((ROOT / "schemas/joint-limits.schema.json").read_text(encoding="utf-8"))
+            self.assertEqual(
+                validate_json_instance(profile, jl_schema, "finger_profile", require_jsonschema=True), [])
+
+        def entry(flexion):
+            return {"status": "pass", "code": "ok", "angles_deg": {"flexion": flexion}, "findings": []}
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            dest = Path(tmpdir) / "limits.json"
+
+            def load(obj):
+                dest.write_text(json.dumps(obj), encoding="utf-8")
+                return mc.load_joint_limits(dest)
+
+            self.assertEqual(load(profile)["profile_id"], "synthetic_test_rig_limits")
+            broken = deepcopy(profile)
+            broken["finger_chains"]["index_L"]["joints"]["dip"] = "finger_missing"
+            dest.write_text(json.dumps(broken), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "absent from the profile"):
+                mc.load_joint_limits(dest)
+            broken = deepcopy(profile)
+            broken["joints"]["finger_dip"]["calibration_status"] = "draft"
+            dest.write_text(json.dumps(broken), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "must be calibrated"):
+                mc.load_joint_limits(dest)
+            broken = deepcopy(profile)
+            broken["finger_chains"]["index_L"]["flexion_axis"] = "missing_axis"
+            dest.write_text(json.dumps(broken), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "has no flexion axis"):
+                mc.load_joint_limits(dest)
+            broken = deepcopy(profile)
+            broken["finger_chains"]["thumb_L"] = {"joints": {"mcp": "finger_mcp", "ip": "finger_pip"}}
+            dest.write_text(json.dumps(broken), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "already belongs"):
+                mc.load_joint_limits(dest)
+
+        # Hyper-straight: 0/2/4 deg curls fail the total-flexion curve.
+        results = {"finger_mcp": entry(0.0), "finger_pip": entry(2.0), "finger_dip": entry(4.0)}
+        rows = mc.evaluate_finger_chains(profile, results)
+        self.assertIn("finger_hyperstraight", [r["code"] for r in rows])
+        self.assertEqual(results["finger_mcp"]["flexion_deg"], 0.0)
+        self.assertEqual(results["finger_mcp"]["max_rotation_per_tick_deg"], 15.0)
+        self.assertEqual(results["finger_mcp"]["tick_rate_hz"], 90.0)
+        self.assertEqual(results["finger_mcp"]["finger_chain_id"], "index_L")
+        self.assertEqual(results["finger_pip"]["phalanx_role"], "pip")
+
+        # Distal lag: PIP far below its MCP-scaled share breaches the ratio curve.
+        results = {"finger_mcp": entry(80.0), "finger_pip": entry(10.0), "finger_dip": entry(50.0)}
+        rows = mc.evaluate_finger_chains(profile, results)
+        self.assertIn("finger_flexion_ratio_breach", [r["code"] for r in rows])
+
+        # Natural pocket curl 24/52/74 passes every curve rule.
+        results = {"finger_mcp": entry(24.0), "finger_pip": entry(52.0), "finger_dip": entry(74.0)}
+        self.assertEqual(mc.evaluate_finger_chains(profile, results), [])
+
+        # Per-tick caps ride on the calibrated delta quaternion.
+        q = mc.quat_from_axis_angle_xyzw((1, 0, 0), 48.0)
+        res = mc.evaluate_joint_from_quats(profile["joints"]["finger_mcp"], q)
+        self.assertAlmostEqual(res["rotation_deg"], 48.0, places=5)
+        self.assertAlmostEqual(mc.quat_angle_deg_xyzw(res["delta_q_xyzw"], (0.0, 0.0, 0.0, 1.0)), 48.0, places=5)
+
+    def test_motion_buffer_sleeve_proxy_loader_and_schedule(self):
+        from copy import deepcopy
+
+        from shared.motion_clock import interval_window, sample_schedule
+
+        self.assertEqual(
+            interval_window({"frame_start": 10, "frame_end": 100},
+                            {"frame_start": 27, "frame_end": 64, "buffer_ticks": 5}), (22, 69))
+        self.assertEqual(
+            interval_window({"frame_start": 10, "frame_end": 100},
+                            {"frame_start": 12, "frame_end": 95, "buffer_ticks": 5}), (10, 100))
+        clip = {"name": "c", "frame_start": 1, "frame_end": 100,
+                "surface_intervals": [{"id": "i", "frame_start": 27, "frame_end": 64, "buffer_ticks": 5}]}
+        frames = sample_schedule(clip, 90.0, 90.0, [], set())
+        self.assertIn(22, frames)
+        self.assertIn(69, frames)
+        self.assertIn(27, frames)  # declared endpoints stay planned under buffering
+        self.assertIn(64, frames)
+
+        example = ROOT / "skills/core/blender-rigging-animation/references/motion-check.example.json"
+        base = mv.load_motion_spec(example)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            dest = Path(tmpdir) / "motion.json"
+
+            def load(obj):
+                dest.write_text(json.dumps(obj), encoding="utf-8")
+                return mv.load_motion_spec(dest)
+
+            buffered = deepcopy(base)
+            buffered["clips"][0]["surface_intervals"][0]["buffer_ticks"] = 5
+            self.assertEqual(load(buffered)["spec_id"], "neutral_contact")
+
+            released = deepcopy(base)
+            released["clips"][0]["surface_intervals"][2]["buffer_ticks"] = 5
+            dest.write_text(json.dumps(released), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "buffer_ticks"):
+                mv.load_motion_spec(dest)
+
+            sleeve = deepcopy(base)
+            sleeve["clips"][0]["surface_intervals"][3]["rigid_sleeve"] = True
+            dest.write_text(json.dumps(sleeve), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "bidirectional"):
+                mv.load_motion_spec(dest)
+            sleeve["surface_pairs"][0]["penetration"] = "both"
+            self.assertEqual(load(sleeve)["spec_id"], "neutral_contact")
+
+            proxied = deepcopy(base)
+            proxied["surface_pairs"][0]["proxy_surface"] = deepcopy(base["surface_pairs"][0]["surface"])
+            self.assertEqual(load(proxied)["spec_id"], "neutral_contact")
+
+            broken = deepcopy(base)
+            broken["surface_pairs"][0]["proxy_surface"] = {
+                "kind": "patch",
+                "vertices_m": [[0, 0, 0], [1, 0, 0], [0, 1, 0]],
+                "triangles": [[0, 1, 3]]}
+            dest.write_text(json.dumps(broken), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "outside the patch"):
+                mv.load_motion_spec(dest)
+
+            broken = deepcopy(base)
+            broken["surface_pairs"][1]["proxy_surface"] = deepcopy(base["surface_pairs"][0]["surface"])
+            dest.write_text(json.dumps(broken), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "takes no proxy_surface"):
+                mv.load_motion_spec(dest)
+
+            broken = deepcopy(base)
+            broken["surface_pairs"][0]["reimport_proxy_surface"] = deepcopy(base["surface_pairs"][0]["surface"])
+            dest.write_text(json.dumps(broken), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "requires proxy_surface"):
+                mv.load_motion_spec(dest)
+
+    def test_crossing_none_and_action_finger_limits_loader(self):
+        from copy import deepcopy
+
+        example = ROOT / "skills/core/blender-rigging-animation/references/motion-check.example.json"
+        base = mv.load_motion_spec(example)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            dest = Path(tmpdir) / "motion.json"
+
+            def load(obj):
+                dest.write_text(json.dumps(obj), encoding="utf-8")
+                return mv.load_motion_spec(dest)
+
+            def rejects(obj, text):
+                dest.write_text(json.dumps(obj), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, text):
+                    mv.load_motion_spec(dest)
+
+            # Crossing tolerance is optional on loaded and clearance intervals.
+            crossed = deepcopy(base)
+            crossed["clips"][0]["surface_intervals"][0]["tolerances"]["max_crossings"] = 0
+            crossed["clips"][0]["surface_intervals"][3]["tolerances"]["max_crossings"] = 2
+            crossed["surface_pairs"][0]["side"] = "left"
+            self.assertEqual(load(crossed)["spec_id"], "neutral_contact")
+
+            # Plane pairs cannot declare crossings.
+            plane = deepcopy(base)
+            plane["clips"][0]["surface_intervals"][1]["tolerances"]["max_crossings"] = 0
+            rejects(plane, "finite surfaces")
+
+            # Penetration "none": no depth tolerance required, proxy forbidden.
+            open_pair = deepcopy(base)
+            open_pair["surface_pairs"][0]["penetration"] = "none"
+            open_pair["clips"][0]["surface_intervals"][3]["tolerances"] = {
+                "min_clearance_mm": 0, "max_crossings": 0}
+            self.assertEqual(load(open_pair)["spec_id"], "neutral_contact")
+            open_pair["surface_pairs"][0]["proxy_surface"] = deepcopy(base["surface_pairs"][0]["surface"])
+            rejects(open_pair, "no depth solid")
+
+            # Action-specific finger caps validate per clip.
+            capped = deepcopy(base)
+            capped["clips"][0]["finger_rotation_limits"] = {"finger_mcp": 15.0}
+            capped["clips"][0]["max_finger_rotation_per_tick_deg"] = 20.0
+            self.assertEqual(load(capped)["spec_id"], "neutral_contact")
+            capped["clips"][0]["finger_rotation_limits"] = {"": 15.0}
+            rejects(capped, "finger_rotation_limits")
+            capped = deepcopy(base)
+            capped["clips"][0]["max_finger_rotation_per_tick_deg"] = -1
+            rejects(capped, "max_finger_rotation_per_tick_deg")
+
+        # Shortest-path rotation is sign-equivalent (q == -q).
+        q = mc.quat_from_axis_angle_xyzw((0.3, -0.8, 0.52), 37.0)
+        self.assertLess(mc.quat_angle_deg_xyzw(q, tuple(-v for v in q)), 1e-9)
+
     def test_discovery_cli_help_and_deliver_opt_in_without_blender(self):
         self.assertEqual(HOST_SUBCOMMANDS, {"batch", "capabilities", "contract", "deliver", "image-qa"})
         self.assertEqual(COMMANDS["motion"]["mode"], "blender")

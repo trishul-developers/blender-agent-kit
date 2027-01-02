@@ -61,7 +61,9 @@ def load_motion_spec(path):
         if invalid:
             raise ValueError(f"Segment {seg['id']!r}: declare one bone or two distinct endpoints")
     for pair_id, pair in pairs.items():
-        for key in ("subject", "surface", "reimport_subject", "reimport_surface", "penetration_subject", "penetration_surface"):
+        for key in ("subject", "surface", "reimport_subject", "reimport_surface", "penetration_subject",
+                    "penetration_surface", "proxy_subject", "proxy_surface",
+                    "reimport_proxy_subject", "reimport_proxy_surface"):
             if key in pair:
                 _geometry(pair[key], f"{pair_id}.{key}")
         if not pair["calibration"].strip():
@@ -71,6 +73,18 @@ def load_motion_spec(path):
             raise ValueError(f"Surface pair {pair_id!r}: plane geometry and plane penetration must be declared together")
         if plane and "penetration_surface" in pair:
             raise ValueError(f"Surface pair {pair_id!r}: the plane is the penetration surface")
+        for proxy, reimport_proxy in (("proxy_subject", "reimport_proxy_subject"),
+                                      ("proxy_surface", "reimport_proxy_surface")):
+            if reimport_proxy in pair and proxy not in pair:
+                raise ValueError(f"Surface pair {pair_id!r}: {reimport_proxy} requires {proxy}")
+            if plane and proxy in pair:
+                raise ValueError(f"Surface pair {pair_id!r}: plane penetration is exact and takes no {proxy}")
+        if pair["penetration"] == "none" and any(
+            key in pair for key in ("penetration_subject", "penetration_surface", "proxy_subject",
+                                    "proxy_surface", "reimport_proxy_subject", "reimport_proxy_surface")
+        ):
+            raise ValueError(
+                f"Surface pair {pair_id!r}: penetration \"none\" declares no depth solid and takes no penetration/proxy geometry")
     for name, clip in clips.items():
         lo, hi = clip["frame_start"], clip["frame_end"]
 
@@ -83,6 +97,11 @@ def load_motion_spec(path):
             raise ValueError(f"Clip {name!r}: a loop or non-frozen motion needs a positive duration")
         if "sample_step" in clip and not 1 <= clip["sample_step"] <= 1_000_000:
             raise ValueError(f"Clip {name!r}: invalid sample_step")
+        if "max_finger_rotation_per_tick_deg" in clip and not clip["max_finger_rotation_per_tick_deg"] > 0:
+            raise ValueError(f"Clip {name!r}: invalid max_finger_rotation_per_tick_deg")
+        for joint_name, cap in (clip.get("finger_rotation_limits") or {}).items():
+            if not joint_name.strip() or not cap > 0:
+                raise ValueError(f"Clip {name!r}: invalid finger_rotation_limits entry {joint_name!r}")
         for contact_id, contact in _index(clip.get("contacts", []), "contact_id", f"{name} contact").items():
             if contact_id not in contacts:
                 raise ValueError(f"Clip {name!r}: undefined contact {contact_id!r}")
@@ -104,15 +123,28 @@ def load_motion_spec(path):
                 raise ValueError(f"Clip {name!r}: undefined surface pair {interval['pair']!r}")
             role, tol = interval["role"], interval.get("tolerances", {})
             allowed = interval.get("allowed_motion")
+            penetration = pairs[interval["pair"]]["penetration"]
+            # "none" pairs declare no depth solid, so max_penetration_mm is not
+            # required (an already-declared value is ignored, easing migration);
+            # max_crossings is the optional extra everywhere.
+            depth_tol = set() if penetration == "none" else {"max_penetration_mm"}
+            optional_tol = {"max_crossings"} | {"max_penetration_mm"} if penetration == "none" else {"max_crossings"}
             if role in LOADED:
-                if not allowed or "orientation_vertices" not in allowed or set(tol) != {
-                    "max_gap_mm", "max_penetration_mm", "max_drift_mm", "max_twist_deg"
-                }:
-                    raise ValueError(f"Interval {iid!r}: loaded contact requires motion landmarks and four calibrated tolerances")
+                required_tol = {"max_gap_mm", "max_drift_mm", "max_twist_deg"} | depth_tol
+                if not allowed or "orientation_vertices" not in allowed or not required_tol <= set(tol) <= required_tol | optional_tol:
+                    raise ValueError(f"Interval {iid!r}: loaded contact requires motion landmarks and calibrated tolerances {sorted(required_tol)} (max_crossings optional)")
                 if (allowed["mode"] == "pivot") != ("anchor_vertex" in allowed):
                     raise ValueError(f"Interval {iid!r}: pivot requires its own anchor_vertex; other modes do not use one")
-            elif allowed or (role == "clearance" or tol) and set(tol) != {"min_clearance_mm", "max_penetration_mm"}:
-                raise ValueError(f"Interval {iid!r}: clearance requires min_clearance_mm and max_penetration_mm only")
+            elif allowed or role == "clearance" or tol:
+                base_tol = {"min_clearance_mm"} | depth_tol
+                if allowed or not (base_tol <= set(tol) <= base_tol | optional_tol or set(tol) == {"max_crossings"}):
+                    raise ValueError(f"Interval {iid!r}: clearance requires {sorted(base_tol)} (max_crossings optional, or a crossing-only check); allowed_motion is for loaded roles")
+            if "max_crossings" in tol and penetration == "plane":
+                raise ValueError(f"Interval {iid!r}: crossing checks need finite surfaces, not a plane")
+            if interval.get("buffer_ticks", 0) and penetration != "none" and "max_penetration_mm" not in tol:
+                raise ValueError(f"Interval {iid!r}: buffer_ticks frames gate penetration only and require max_penetration_mm")
+            if interval.get("rigid_sleeve") and penetration != "both":
+                raise ValueError(f"Interval {iid!r}: rigid-sleeve collision requires bidirectional penetration (both)")
         for transfer in clip.get("transfers", []):
             a, b = (intervals.get(transfer[k]) for k in ("from", "to"))
             if (not a or not b or a["pair"] == b["pair"] or any(

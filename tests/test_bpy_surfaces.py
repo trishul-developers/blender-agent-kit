@@ -287,6 +287,273 @@ def run():
         assert not bad["passed"] and bad["first_failure"]["code"] == "surface_drift", bad
         passed += 1
 
+        # Open real shell + watertight proxy: signed depth comes from the proxy,
+        # gap still measures the real patch, and embedding still fails closed.
+        _, _, pad = _example_scene()
+        proxied = copy.deepcopy(spec)
+        proxied["surface_pairs"][0]["surface"]["triangles"] = [[4, 5, 6], [4, 6, 7]]
+        proxied["surface_pairs"][0]["proxy_surface"] = copy.deepcopy(_example()["surface_pairs"][0]["surface"])
+        good = _evaluate(doc, proxied)
+        assert good["passed"], good
+        pad.data.vertices[0].co.z -= .02
+        pad.data.update()
+        bad = _evaluate(doc, proxied)
+        assert not bad["passed"] and bad["first_failure"]["code"] == "surface_penetration", bad
+        passed += 1
+
+        # Handover buffer: penetration on a buffer frame fails, distance there does not.
+        for z_off, expected in ((-0.02, "surface_penetration"), (0.05, None)):
+            _scene([(0, 0, 0), (.05, 0, 0), (0, .04, 0)], [(0, 1, 2)],
+                   [_pose(1, (0, 0, z_off)), _pose(2), _pose(3), _pose(4)])
+            buffered, _, rule = _bench_spec(2, 3)
+            buffered["clips"][0]["frame_start"] = 1
+            rule["buffer_ticks"] = 1
+            out = _evaluate(doc, buffered)
+            assert (out["first_failure"] or {}).get("code") == expected and out["passed"] == (expected is None), out
+            if expected is None:
+                coverage = _interval(out, "plant")["coverage"]
+                assert coverage["declared_frame_range"] == [2, 3] and coverage["frame_range"] == [1, 3], coverage
+                assert coverage["buffer_ticks"] == 1 and coverage["buffer_clamped"], coverage
+        passed += 1
+
+        # Clearance distance is not blanket-excluded in the buffer either.
+        _scene([(0, 0, 0), (.05, 0, 0), (0, .04, 0)], [(0, 1, 2)],
+               [_pose(1, (0, 0, 0.005)), _pose(2, (0, 0, 0.03)), _pose(3, (0, 0, 0.03))])
+        clearance_buffered, _, rule = _bench_spec(2, 3)
+        clearance_buffered["clips"][0]["frame_start"] = 1
+        del rule["allowed_motion"]
+        rule.update(role="clearance", buffer_ticks=1,
+                    tolerances={"min_clearance_mm": 20, "max_penetration_mm": 1})
+        out = _evaluate(doc, clearance_buffered)
+        assert not out["passed"] and out["first_failure"]["code"] == "surface_clearance", out
+        assert abs(out["first_failure"]["measured"] - 5) < 0.01, out
+        _scene([(0, 0, 0), (.05, 0, 0), (0, .04, 0)], [(0, 1, 2)],
+               [_pose(1, (0, 0, 0.005)), _pose(2, (0, 0, 0.03)), _pose(3, (0, 0, 0.03))])
+        clearance_buffered["clips"][0]["surface_intervals"][0].pop("buffer_ticks")
+        assert _evaluate(doc, clearance_buffered)["passed"]
+        passed += 1
+
+        # Rigid sleeve: glove sheet vs open sleeve shell, bidirectional depth via proxies.
+        def _box_patch(x0, x1, y0, y1, z0, z1, open_top=False):
+            tris = [[0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7],
+                    [0, 1, 5], [0, 5, 4], [1, 2, 6], [1, 6, 5],
+                    [2, 3, 7], [2, 7, 6], [3, 0, 4], [3, 4, 7]]
+            if open_top:
+                tris = tris[:2] + tris[4:]
+            return {"kind": "patch",
+                    "vertices_m": [[x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0],
+                                   [x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]],
+                    "triangles": tris}
+
+        for glove_z, expected_pass in ((0.05, True), (0.02, False)):
+            _, rig, _pad = _scene([(-.02, -.02, 0), (.02, -.02, 0), (0, .02, 0)], [(0, 1, 2)],
+                                  [_pose(1, (0, 0, glove_z)), _pose(3, (0, 0, glove_z))])
+            proxy_mesh = bpy.data.meshes.new("GloveProxyMesh")
+            proxy_mesh.from_pydata(
+                [[-.025, -.025, -.002], [.025, -.025, -.002], [.025, .025, -.002], [-.025, .025, -.002],
+                 [-.025, -.025, .002], [.025, -.025, .002], [.025, .025, .002], [-.025, .025, .002]],
+                [], [[0, 3, 2, 1], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]])
+            glove_proxy = bpy.data.objects.new("GloveProxy", proxy_mesh)
+            bpy.context.scene.collection.objects.link(glove_proxy)
+            proxy_vg = glove_proxy.vertex_groups.new(name="driver")
+            proxy_vg.add(list(range(8)), 1.0, "REPLACE")
+            proxy_mod = glove_proxy.modifiers.new("Skin", "ARMATURE")
+            proxy_mod.object = rig
+            glove_proxy.parent = rig
+            sleeve, pair, rule = _bench_spec(1, 3)
+            pair.update(surface=_box_patch(-.03, .03, -.03, .03, 0, .04, open_top=True),
+                        proxy_surface=_box_patch(-.03, .03, -.03, .03, 0, .04),
+                        proxy_subject={"kind": "mesh", "object": "GloveProxy"},
+                        penetration="both")
+            del rule["allowed_motion"]
+            rule.update(role="clearance", rigid_sleeve=True,
+                        tolerances={"min_clearance_mm": 0, "max_penetration_mm": 1})
+            out = _evaluate(doc, sleeve)
+            assert out["passed"] == expected_pass, out
+            if not expected_pass:
+                assert out["first_failure"]["code"] == "surface_penetration", out
+        passed += 1
+
+        # Finger phalanx chain: per-tick cap and MCP/PIP/DIP flexion curves gate motion.
+        def _finger_scene(poses):
+            from mathutils import Quaternion
+
+            bpy.ops.wm.read_factory_settings(use_empty=True)
+            scene = bpy.context.scene
+            scene.render.fps = 90
+            data = bpy.data.armatures.new("FingerSkeleton")
+            rig = bpy.data.objects.new("FingerRig", data)
+            scene.collection.objects.link(rig)
+            bpy.context.view_layer.objects.active = rig
+            rig.select_set(True)
+            bpy.ops.object.mode_set(mode="EDIT")
+            bones = {}
+            for name, head, tail, parent in (
+                    ("hand", (0, 0, 0), (0, .05, 0), None),
+                    ("finger3-1.L", (0, .05, 0), (0, .09, 0), "hand"),
+                    ("finger3-2.L", (0, .09, 0), (0, .12, 0), "finger3-1.L"),
+                    ("finger3-3.L", (0, .12, 0), (0, .14, 0), "finger3-2.L")):
+                bone = data.edit_bones.new(name)
+                bone.head, bone.tail = head, tail
+                bones[name] = bone
+            bones["finger3-1.L"].parent = bones["hand"]
+            bones["finger3-2.L"].parent = bones["finger3-1.L"]
+            bones["finger3-3.L"].parent = bones["finger3-2.L"]
+            bpy.ops.object.mode_set(mode="OBJECT")
+            for frame, flex in poses:
+                for bone_name, deg in zip(("finger3-1.L", "finger3-2.L", "finger3-3.L"), flex):
+                    pb = rig.pose.bones[bone_name]
+                    pb.rotation_mode = "QUATERNION"
+                    pb.rotation_quaternion = Quaternion((1, 0, 0), math.radians(deg))
+                    pb.keyframe_insert("rotation_quaternion", frame=frame)
+            act = rig.animation_data.action
+            act.name = "FingerTest"
+            for curve in act.layers[0].strips[0].channelbag(rig.animation_data.action_slot).fcurves:
+                for key in curve.keyframe_points:
+                    key.interpolation = "LINEAR"
+            return rig
+
+        def _finger_joint(parent, child, cap=False):
+            joint = {
+                "parent_bone": parent, "child_bone": child, "measure_type": "hinge_from_straight",
+                "neutral_mode": "straight_limb", "calibration_status": "calibrated",
+                "axes": [{"name": "flexion", "component": "swing_x", "sign": 1.0,
+                          "axis_blender": [1.0, 0.0, 0.0], "axis_unity": [1.0, 0.0, 0.0],
+                          "working_range_deg": [0.0, 120.0], "outer_bound_deg": [0.0, 140.0]}],
+            }
+            if cap:
+                joint.update(max_rotation_per_tick_deg=15.0, tick_rate_hz=90.0)
+            return joint
+
+        finger_profile_path = _write(path / "finger_limits.json", {
+            "schema_version": "1.0", "profile_id": "finger_test_limits",
+            "units": {"length": "m", "time": "s", "angle": "deg", "angular_velocity": "deg/s"},
+            "coordinate_conversion": {
+                "blender_handedness": "right_handed",
+                "blender_world_axes": {"left": "+X", "forward": "-Y", "up": "+Z"},
+                "unity_handedness": "left_handed",
+                "unity_world_axes": {"right": "+X", "up": "+Y", "forward": "+Z"},
+                "quaternion_order": "xyzw",
+                "world_pos_matrix_C": [[-1, 0, 0], [0, 0, 1], [0, -1, 0]],
+                "bone_local_polar_matrix_S": [[-1, 0, 0], [0, 1, 0], [0, 0, 1]],
+                "bone_local_axial_matrix_negS": [[1, 0, 0], [0, -1, 0], [0, 0, -1]],
+            },
+            "evaluation_rules": {
+                "uncalibrated_policy": "report_unverified", "shortest_path_quaternions": True,
+                "working_breach_severity": "warning", "outer_breach_severity": "fail",
+            },
+            "joints": {
+                "finger_mcp": _finger_joint("hand", "finger3-1.L", cap=True),
+                "finger_pip": _finger_joint("finger3-1.L", "finger3-2.L"),
+                "finger_dip": _finger_joint("finger3-2.L", "finger3-3.L"),
+            },
+            "finger_chains": {"middle_L": {
+                "joints": {"mcp": "finger_mcp", "pip": "finger_pip", "dip": "finger_dip"},
+                "min_total_flexion_deg": 80.0, "min_ratio_to_proximal": 0.3}},
+        })
+        finger_spec = {
+            "schema_version": "1.1", "spec_id": "finger_test", "armature_name": "FingerRig",
+            "sample_rate_hz": 90.0,
+            "defaults": {"max_angular_velocity_deg_s": 100000.0, "max_angular_accel_step_deg_s": 100000.0},
+            "clips": [{"name": "FingerTest", "type": "one_shot", "frame_start": 1, "frame_end": 3,
+                       "requested_joints": ["finger_mcp", "finger_pip", "finger_dip"]}],
+        }
+
+        def _finger_run(poses):
+            _finger_scene(poses)
+            return mv.run(motion_spec=_write(doc, finger_spec), joint_limits=finger_profile_path)
+
+        good = _finger_run([(1, (20, 40, 50)), (3, (20, 40, 50))])
+        assert good["passed"], good
+        assert good["clips"]["FingerTest"]["finger_continuity"]["max_deg_per_tick"] < 0.001, good
+        bad = _finger_run([(1, (0, 2, 4)), (3, (0, 2, 4))])
+        assert not bad["passed"] and any(r["code"] == "finger_hyperstraight" for r in bad["failures"]), bad
+        bad = _finger_run([(1, (20, 40, 50)), (2, (68, 40, 50)), (3, (68, 40, 50))])
+        assert not bad["passed"] and bad["first_failure"]["code"] == "finger_rotation_per_tick_exceeded", bad
+        assert bad["clips"]["FingerTest"]["finger_continuity"]["worst_joint"] == "finger_mcp", bad
+        # The same snap passes under an action-specific clip cap (60 deg/tick).
+        override_spec = copy.deepcopy(finger_spec)
+        override_spec["clips"][0]["finger_rotation_limits"] = {"finger_mcp": 60.0}
+        _finger_scene([(1, (20, 40, 50)), (2, (68, 40, 50)), (3, (68, 40, 50))])
+        assert mv.run(motion_spec=_write(doc, override_spec), joint_limits=finger_profile_path)["passed"]
+        # The same 48-degree rotation spread over four ticks is 12 deg/tick by
+        # elapsed time and passes: the cap measures time, not sample count.
+        spread = _finger_run([(1, (20, 40, 50)), (5, (68, 40, 50))])
+        assert spread["passed"], spread
+        assert abs(spread["clips"]["FingerTest"]["finger_continuity"]["max_deg_per_tick"] - 12) < 0.25, spread
+        bad = _finger_run([(1, (80, 10, 50)), (3, (80, 10, 50))])
+        assert not bad["passed"] and any(r["code"] == "finger_flexion_ratio_breach" for r in bad["failures"]), bad
+        passed += 1
+
+        # Open strap crossing a carrier patch during transfer: crossing is
+        # distinct from penetration depth (penetration "none", no solid).
+        def _strap_spec(crossing):
+            strap_spec, pair, rule = _bench_spec(1, 3)
+            pair.update(
+                subject={"kind": "patch", "track": "strap",
+                         "vertices_m": [[0, -.02, -.02], [0, .02, -.02], [0, 0, .03]],
+                         "triangles": [[0, 1, 2]]},
+                surface={"kind": "patch",
+                         "vertices_m": [[-.03, -.03, .01], [.03, -.03, .01], [0, .03, .01]],
+                         "triangles": [[0, 1, 2]]},
+                penetration="none")
+            pair["side"] = "left"
+            del rule["allowed_motion"]
+            rule.update(role="clearance", phase="transfer",
+                        tolerances={"min_clearance_mm": 0, "max_crossings": 0})
+            strap_spec["clips"][0]["object_tracks"] = {"strap": [
+                {"time_s": 0, "translation_m": [-0.06, 0, 0], "rotation_xyzw": [0, 0, 0, 1]},
+                {"time_s": 2 / 24, "translation_m": [0.06 if crossing else -0.05, 0, 0],
+                 "rotation_xyzw": [0, 0, 0, 1]}]}
+            return strap_spec
+
+        _example_scene()
+        clean = _evaluate(doc, _strap_spec(False))
+        assert clean["passed"], clean
+        crossed = _evaluate(doc, _strap_spec(True))
+        assert not crossed["passed"] and crossed["first_failure"]["code"] == "surface_crossing", crossed
+        assert crossed["first_failure"]["measured"] >= 1 and crossed["first_failure"]["threshold"] == 0, crossed
+        assert crossed["first_failure"]["pair"] == "pad_on_plane" and crossed["first_failure"]["phase"] == "transfer", crossed
+        strap_interval = _interval(crossed, "plant")
+        assert strap_interval["side"] == "left" and "penetration_mm" not in strap_interval["worst"], strap_interval
+        # Missing required evidence stays unverified, never a pass.
+        missing_spec = _strap_spec(False)
+        del missing_spec["clips"][0]["object_tracks"]["strap"]
+        missing = _evaluate(doc, missing_spec)
+        assert not missing["passed"] and any(
+            r["code"] == "missing_surface_track" for r in missing["unverified"]), missing
+        passed += 1
+
+        # Simultaneous declarations: the grip holds while the strap crosses in
+        # the same transfer phase; each pair is judged on its own relation.
+        _scene([(-.02, -.02, 0), (.02, -.02, 0), (0, .02, 0)], [(0, 1, 2)], [_pose(1), _pose(3)])
+        combo, _, _ = _bench_spec(1, 3)
+        combo["surface_pairs"].append({
+            "id": "strap_on_carrier", "item": "strap_item", "side": "left",
+            "calibration": "generic-strap-r1",
+            "subject": {"kind": "patch", "track": "strap",
+                        "vertices_m": [[0, -.02, -.02], [0, .02, -.02], [0, 0, .03]],
+                        "triangles": [[0, 1, 2]]},
+            "surface": {"kind": "patch",
+                        "vertices_m": [[-.03, -.03, .01], [.03, -.03, .01], [0, .03, .01]],
+                        "triangles": [[0, 1, 2]]},
+            "reference_space": "surface", "penetration": "none"})
+        combo["clips"][0]["surface_intervals"].append({
+            "id": "strap", "pair": "strap_on_carrier", "phase": "transfer", "role": "clearance",
+            "frame_start": 1, "frame_end": 3,
+            "tolerances": {"min_clearance_mm": 0, "max_crossings": 0}})
+        combo["clips"][0]["object_tracks"] = {"strap": [
+            {"time_s": 0, "translation_m": [-0.06, 0, 0], "rotation_xyzw": [0, 0, 0, 1]},
+            {"time_s": 2 / 24, "translation_m": [0.06, 0, 0], "rotation_xyzw": [0, 0, 0, 1]}]}
+        simultaneous = _evaluate(doc, combo)
+        assert not simultaneous["passed"], simultaneous
+        assert _interval(simultaneous, "plant")["status"] == "pass", simultaneous
+        assert _interval(simultaneous, "strap")["status"] == "fail", simultaneous
+        assert simultaneous["first_failure"]["code"] == "surface_crossing", simultaneous
+        assert simultaneous["first_failure"]["pair"] == "strap_on_carrier", simultaneous
+        assert simultaneous["first_failure"]["phase"] == "transfer", simultaneous
+        passed += 1
+
         # Source via CLI, then fresh FBX import. Only the export contains the defective pad.
         _, rig, pad = _example_scene(integer=True)
         spec_rt = _example(integer=True)

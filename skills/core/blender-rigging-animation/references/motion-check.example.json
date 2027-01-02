@@ -55,7 +55,7 @@
       },
       "surface_intervals": [
         {
-          "id": "hold", "pair": "pad_on_box", "phase": "hold", "role": "grip", "frame_start": 1, "frame_end": 2.2,
+          "id": "hold", "pair": "pad_on_box", "phase": "hold", "role": "grip", "frame_start": 1, "frame_end": 2.2, "buffer_ticks": 1,
           "allowed_motion": {"mode": "locked", "orientation_vertices": [0, 1]},
           "tolerances": {"max_gap_mm": 2, "max_penetration_mm": 1, "max_drift_mm": 3, "max_twist_deg": 4}
         },

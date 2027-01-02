@@ -27,6 +27,18 @@ def action_keys(obj, action):
     })
 
 
+def interval_window(clip, interval):
+    """Effective evaluation window for a surface interval.
+
+    ``buffer_ticks`` handover frames extend the declared window on both ends,
+    clamped to the clip range, so buffer frames are planned and sampled even
+    at clip boundaries (where the clamped endpoint is the clip edge).
+    """
+    buffer = interval.get("buffer_ticks", 0) or 0
+    return (max(clip["frame_start"], interval["frame_start"] - buffer),
+            min(clip["frame_end"], interval["frame_end"] + buffer))
+
+
 def sample_schedule(clip, fps, density, keys, references):
     lo, hi = clip["frame_start"], clip["frame_end"]
     step = fps * clip.get("sample_step", 1) / density
@@ -34,7 +46,10 @@ def sample_schedule(clip, fps, density, keys, references):
     if count > 200_000:
         raise ValueError(f"Clip {clip['name']!r} exceeds the 200,000-point uniform sample budget")
     spans = [tuple(span) for c in clip.get("contacts", []) for span in c["loaded_intervals"]]
+    # Plan declared endpoints as well as buffered ones: buffering must not
+    # stop guaranteeing exact evidence at the declared boundaries.
     spans += [(c["frame_start"], c["frame_end"]) for c in clip.get("surface_intervals", [])]
+    spans += [interval_window(clip, c) for c in clip.get("surface_intervals", [])]
     # Exact declarations win over float32 key times and floating-point grid approximations.
     planned = sorted({lo, hi, *(v for ab in spans for v in ab)})
     regular = [lo + i * step for i in range(1, int(count) + 1) if lo + i * step < hi - FRAME_EPS]

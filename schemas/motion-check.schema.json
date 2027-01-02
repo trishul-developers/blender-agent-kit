@@ -155,6 +155,7 @@
       "properties": {
         "id": {"$ref": "#/$defs/name"},
         "item": {"$ref": "#/$defs/name", "description": "Logical supported item identity, shared by donor and receiver in a handover."},
+        "side": {"$ref": "#/$defs/name", "description": "Optional declared side (e.g. left/right/center) reported with every interval finding alongside item and phase."},
         "calibration": {"$ref": "#/$defs/name"},
         "subject": {"$ref": "#/$defs/finite_surface"},
         "surface": {"$ref": "#/$defs/geometry"},
@@ -162,8 +163,12 @@
         "reimport_surface": {"$ref": "#/$defs/geometry"},
         "penetration_subject": {"$ref": "#/$defs/finite_surface"},
         "penetration_surface": {"$ref": "#/$defs/finite_surface"},
+        "proxy_subject": {"$ref": "#/$defs/finite_surface", "description": "One clean watertight shell fitted to the subject prop. Replaces the subject side as the signed-depth solid target; gap and probe samples still come from the real geometry."},
+        "proxy_surface": {"$ref": "#/$defs/finite_surface", "description": "One clean watertight shell fitted to the surface prop. Replaces the surface side as the signed-depth solid target; gap and probe samples still come from the real geometry."},
+        "reimport_proxy_subject": {"$ref": "#/$defs/finite_surface"},
+        "reimport_proxy_surface": {"$ref": "#/$defs/finite_surface"},
         "reference_space": {"enum": ["surface", "world"]},
-        "penetration": {"enum": ["plane", "both", "subject_in_surface", "surface_in_subject"]}
+        "penetration": {"enum": ["plane", "both", "subject_in_surface", "surface_in_subject", "none"], "description": "\"none\" declares no signed-depth solid (open sheets/straps): gap and optional crossing checks still run, and no penetration metric is reported."}
       }
     },
     "surface_interval": {
@@ -178,6 +183,8 @@
         "frame_start": {"type": "number"},
         "frame_end": {"type": "number"},
         "required": {"type": "boolean", "default": true},
+        "buffer_ticks": {"type": "integer", "minimum": 0, "default": 0, "description": "Also evaluate penetration on source frames in [frame_start-buffer_ticks, frame_end+buffer_ticks] (clamped to the clip). Gap, drift and twist stay gated only inside the declared window, so approach/withdrawal frames cannot false-fail on distance while handover clipping still fails."},
+        "rigid_sleeve": {"type": "boolean", "default": false, "description": "Marks a rigid sleeve/pouch collision pair (e.g. glove vs belt sleeve). Requires bidirectional penetration (both) on the pair so sleeve overlaps are caught in both directions."},
         "allowed_motion": {
           "type": "object", "required": ["mode"], "additionalProperties": false,
           "properties": {
@@ -193,7 +200,8 @@
             "max_penetration_mm": {"$ref": "#/$defs/nonnegative"},
             "max_drift_mm": {"$ref": "#/$defs/nonnegative"},
             "max_twist_deg": {"$ref": "#/$defs/nonnegative"},
-            "min_clearance_mm": {"$ref": "#/$defs/nonnegative"}
+            "min_clearance_mm": {"$ref": "#/$defs/nonnegative"},
+            "max_crossings": {"type": "integer", "minimum": 0, "description": "Maximum triangle-piercing surface crossings per sampled frame (exact pierce test on real geometry; bounding-box overlap alone never counts)."}
           }
         }
       }
@@ -690,6 +698,16 @@
           "items": {
             "type": "string"
           }
+        },
+        "max_finger_rotation_per_tick_deg": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Action-specific finger rotation cap for this clip, overriding profile joint/chain caps for capped joints in this clip."
+        },
+        "finger_rotation_limits": {
+          "type": "object",
+          "additionalProperties": {"type": "number", "exclusiveMinimum": 0},
+          "description": "Action-specific per-joint finger rotation caps (deg/tick) for this clip, overriding profile caps."
         },
         "motion_bones": {
           "type": "array",

@@ -24,6 +24,9 @@ _STATUS_RANK = {
     "fail": 3,
 }
 
+# Proximal-to-distal phalanx order for finger_chains (thumb uses mcp -> ip).
+FINGER_ROLE_ORDER = ("mcp", "pip", "dip", "ip")
+
 QuatXYZW = tuple[float, float, float, float]
 Vec3 = tuple[float, float, float]
 Mat3 = tuple[Vec3, Vec3, Vec3]
@@ -374,6 +377,33 @@ def load_joint_limits(path: str | Path) -> dict[str, Any]:
                                  ("max_single_segment_twist_deg", "working", "outer")):
             if key in joint and joint[key][work] > joint[key][outer]:
                 reject(f"{key}: working bound exceeds outer bound")
+    chained: set[str] = set()
+    for chain_id, chain in (data.get("finger_chains") or {}).items():
+        def reject_chain(message, chain_id=chain_id):
+            raise ValueError(f"Finger chain {chain_id!r}: {message}")
+
+        if not chain_id.strip():
+            reject_chain("blank chain id")
+        members = chain.get("joints") or {}
+        if len(members) < 2:
+            reject_chain("needs at least two phalanx members")
+        unknown_roles = set(members) - set(FINGER_ROLE_ORDER)
+        if unknown_roles:
+            reject_chain(f"unknown phalanx role(s): {', '.join(sorted(unknown_roles))}")
+        if len(set(members.values())) != len(members):
+            reject_chain("duplicate member joint")
+        flexion_axis = chain.get("flexion_axis", "flexion")
+        for role, joint_name in members.items():
+            if joint_name in chained:
+                reject_chain(f"joint {joint_name!r} already belongs to another finger chain")
+            chained.add(joint_name)
+            member = data["joints"].get(joint_name)
+            if member is None:
+                reject_chain(f"member joint {joint_name!r} ({role}) is absent from the profile")
+            if member.get("calibration_status") != "calibrated":
+                reject_chain(f"member joint {joint_name!r} ({role}) must be calibrated")
+            if flexion_axis not in {a["name"] for a in member.get("axes") or []}:
+                reject_chain(f"member joint {joint_name!r} ({role}) has no flexion axis {flexion_axis!r}")
     return data
 
 
@@ -532,6 +562,8 @@ def evaluate_joint_from_quats(
             "convention": convention,
             "measure_type": measure_type,
             "angles_deg": {},
+            "delta_q_xyzw": None,
+            "rotation_deg": None,
             "segment_twists_deg": [],
             "coupled_envelope": None,
             "findings": [{
@@ -765,6 +797,8 @@ def evaluate_joint_from_quats(
         "convention": convention,
         "measure_type": measure_type,
         "angles_deg": angles_deg,
+        "delta_q_xyzw": list(q_canon),
+        "rotation_deg": quat_angle_deg_xyzw(q_canon, _IDENTITY_QUAT),
         "segment_twists_deg": signed_seg_twists,
         "swing_twist_raw_deg": decomp,
         "coupled_envelope": env_result,
@@ -784,6 +818,113 @@ def _normalized_rot3(mat):
     rot = mat.to_3x3().copy()
     rot.normalize()
     return rot
+
+
+def _finger_flexion_deg(joint_def: dict[str, Any], entry: dict[str, Any], flexion_axis: str) -> float | None:
+    """Absolute flexion for one phalanx entry, or None when it cannot be measured."""
+    angles = entry.get("angles_deg") or {}
+    if flexion_axis not in angles:
+        return None
+    value = float(angles[flexion_axis])
+    if _neutral_mode(joint_def) != "straight_limb" and "bind_pose_flexion_deg" in joint_def:
+        value += float(joint_def["bind_pose_flexion_deg"])
+    return value
+
+
+def evaluate_finger_chains(profile: dict[str, Any], results: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    """Check declared ``finger_chains`` flexion curves against evaluated joint entries.
+
+    Pure and Blender-free so host tests can drive it with fabricated entries.
+    Annotates member entries with ``finger_chain_id``, ``phalanx_role``,
+    ``flexion_deg`` and effective per-tick caps, appends chain findings to each
+    member entry, and returns finding rows keyed by chain id for the caller to
+    merge into its failure/warning/unverified lists. Chains whose members were
+    not all evaluated (e.g. excluded via ``requested_joints``) are skipped.
+    """
+    rules = profile.get("evaluation_rules") or {}
+    joints = profile.get("joints") or {}
+    rows: list[dict[str, Any]] = []
+    for chain_id, chain in (profile.get("finger_chains") or {}).items():
+        members = [(role, chain["joints"][role]) for role in FINGER_ROLE_ORDER
+                   if role in (chain.get("joints") or {})]
+        if not members or any(name not in results for _, name in members):
+            continue
+        flexion_axis = chain.get("flexion_axis", "flexion")
+        flexions: list[tuple[str, str, float]] = []
+        missing = False
+        for role, name in members:
+            entry = results[name]
+            jdef = joints.get(name) or {}
+            entry["finger_chain_id"] = chain_id
+            entry["phalanx_role"] = role
+            cap = jdef.get("max_rotation_per_tick_deg", chain.get("max_rotation_per_tick_deg"))
+            if cap is not None:
+                entry["max_rotation_per_tick_deg"] = float(cap)
+            tick = jdef.get("tick_rate_hz", chain.get("tick_rate_hz", rules.get("finger_tick_rate_hz")))
+            if tick is not None:
+                entry["tick_rate_hz"] = float(tick)
+            value = _finger_flexion_deg(jdef, entry, flexion_axis)
+            if value is None:
+                missing = True
+            else:
+                entry["flexion_deg"] = value
+                flexions.append((role, name, value))
+
+        findings: list[dict[str, Any]] = []
+        if missing or len(flexions) != len(members):
+            findings.append({
+                "severity": "unverified", "code": "finger_chain_unverified", "axis": flexion_axis,
+                "measured": None, "threshold": None, "units": None, "required": True,
+                "message": f"Finger chain {chain_id!r} has a member without a measurable {flexion_axis!r} angle.",
+            })
+        else:
+            detail = ", ".join(f"{role}={value:.2f}" for role, _, value in flexions)
+            total = sum(value for _, _, value in flexions)
+            min_total = chain.get("min_total_flexion_deg")
+            if min_total is not None and total < float(min_total):
+                findings.append({
+                    "severity": "fail", "code": "finger_hyperstraight", "axis": flexion_axis,
+                    "measured": total, "threshold": float(min_total), "units": "deg",
+                    "message": f"Finger chain {chain_id!r} total flexion {total:.2f} deg < {float(min_total):g} deg ({detail}).",
+                })
+            ratio = chain.get("min_ratio_to_proximal")
+            if ratio is not None:
+                activation = float(chain.get("ratio_activation_deg", 1.0))
+                for (prole, _, pval), (drole, _, dval) in zip(flexions, flexions[1:]):
+                    if pval > activation and dval < float(ratio) * pval:
+                        findings.append({
+                            "severity": "fail", "code": "finger_flexion_ratio_breach", "axis": flexion_axis,
+                            "measured": dval, "threshold": float(ratio) * pval, "units": "deg",
+                            "message": (
+                                f"Finger chain {chain_id!r}: distal {drole} flexion {dval:.2f} deg is below "
+                                f"{float(ratio):g} x proximal {prole} {pval:.2f} deg ({detail})."
+                            ),
+                        })
+            if chain.get("require_distal_non_decreasing"):
+                tolerance = float(chain.get("monotonic_tolerance_deg", 0.0))
+                for (prole, _, pval), (drole, _, dval) in zip(flexions, flexions[1:]):
+                    if dval < pval - tolerance:
+                        findings.append({
+                            "severity": "fail", "code": "finger_flexion_curve_breach", "axis": flexion_axis,
+                            "measured": dval, "threshold": pval - tolerance, "units": "deg",
+                            "message": (
+                                f"Finger chain {chain_id!r}: distal {drole} flexion {dval:.2f} deg is below "
+                                f"proximal {prole} {pval:.2f} deg ({detail})."
+                            ),
+                        })
+
+        for finding in findings:
+            if finding["severity"] == "fail":
+                finding["severity"] = rules.get("outer_breach_severity", "fail")
+            rows.append({"joint": chain_id, **finding})
+            for _, name in members:
+                entry = results[name]
+                entry.setdefault("findings", []).append(
+                    {k: finding[k] for k in ("severity", "code", "axis", "measured", "threshold", "units", "message")})
+                if _STATUS_RANK[finding["severity"]] >= _STATUS_RANK.get(entry.get("status", "pass"), 0):
+                    entry["status"] = finding["severity"]
+                    entry["code"] = finding["code"]
+    return rows
 
 
 def evaluate_armature_pose(
@@ -943,6 +1084,24 @@ def evaluate_armature_pose(
                 warnings.append(row)
             elif finding["severity"] == "unverified":
                 unverified.append(row)
+
+    # Temporal per-tick caps ride on each entry for cross-frame checks in
+    # motion_verify; chain flexion curves are evaluated here, once per pose.
+    for jname, entry in results.items():
+        jdef = joints.get(jname) or {}
+        if "max_rotation_per_tick_deg" in jdef:
+            entry["max_rotation_per_tick_deg"] = float(jdef["max_rotation_per_tick_deg"])
+        tick = jdef.get("tick_rate_hz", rules.get("finger_tick_rate_hz"))
+        if tick is not None:
+            entry["tick_rate_hz"] = float(tick)
+    for row in evaluate_finger_chains(profile, results):
+        overall = _worst_status(overall, row["severity"])
+        if row["severity"] == "fail":
+            failures.append(row)
+        elif row["severity"] == "warning":
+            warnings.append(row)
+        elif row["severity"] == "unverified":
+            unverified.append(row)
 
     return {
         "status": overall,

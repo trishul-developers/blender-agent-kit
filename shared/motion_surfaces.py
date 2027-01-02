@@ -7,6 +7,7 @@ import json
 import math
 from dataclasses import dataclass
 
+from shared.motion_clock import interval_window
 from shared.motion_constraints import quat_slerp_xyzw
 
 
@@ -237,6 +238,49 @@ def _closest(subject, target):
     return hit
 
 
+def _triangles_cross(a, b):
+    """True when an edge of one triangle pierces the other's interior.
+
+    Touching at a surface or along an edge is not a crossing: the pierce point
+    must lie strictly inside both the edge span and the pierced triangle.
+    """
+    from mathutils.geometry import intersect_ray_tri
+
+    for tri, other in ((a, b), (b, a)):
+        for i in (0, 1, 2):
+            start = tri[i]
+            edge = tri[(i + 1) % 3] - start
+            length2 = edge.length_squared
+            if length2 <= _EPS ** 2:
+                continue
+            hit = intersect_ray_tri(*other, edge, start, True)
+            if hit is None:
+                continue
+            t = edge.dot(hit - start) / length2
+            if not 1e-5 < t < 1 - 1e-5:
+                continue
+            try:
+                bary = _barycentric(hit, *other)
+            except SurfaceUnavailable:
+                continue
+            if min(bary) > 1e-5:
+                return True
+    return False
+
+
+def _crossing_count(subject, surface):
+    """Count piercing triangle pairs; BVH overlap only prunes candidates."""
+    if isinstance(subject, _Plane) or isinstance(surface, _Plane):
+        return 0
+    count = 0
+    for i, j in subject.tree.overlap(surface.tree):
+        a = [subject.points[v] for v in subject.triangles[i]]
+        b = [surface.points[v] for v in surface.triangles[j]]
+        if _triangles_cross(a, b):
+            count += 1
+    return count
+
+
 def _require_solid(surface):
     if surface.solid_checked:
         return
@@ -353,10 +397,13 @@ class SurfaceSampler:
     def sample(self, frame, time_s, depsgraph, invalid_actions=()):
         rows, cache = {}, {}
         for i, rule in enumerate(self.clip.get("surface_intervals", [])):
-            if not rule["frame_start"] <= frame <= rule["frame_end"]:
+            eff_lo, eff_hi = interval_window(self.clip, rule)
+            if not eff_lo <= frame <= eff_hi:
                 continue
+            in_declared = rule["frame_start"] <= frame <= rule["frame_end"]
             role = rule["role"]
-            if role in ("release", "flight") and "min_clearance_mm" not in rule.get("tolerances", {}):
+            tolerances = rule.get("tolerances", {})
+            if role in ("release", "flight") and "min_clearance_mm" not in tolerances and "max_crossings" not in tolerances:
                 continue
             pair = self.pairs[rule["pair"]]
             metrics, issues = {}, []
@@ -382,7 +429,15 @@ class SurfaceSampler:
             try:
                 a, b = resolve("subject"), resolve("surface")
                 gap, witness, n_world = _closest(a, b)
-                metrics["gap_mm"] = gap * 1000
+                # Buffer frames are never blanket-excluded: penetration and
+                # crossings gate everywhere, and clearance distance gates
+                # everywhere too. Only loaded-role gap/drift/twist stay
+                # declared-window checks (approach distance is legitimate);
+                # loaded buffer gap remains a diagnostic.
+                keep_gap = in_declared or role == "clearance" or "min_clearance_mm" in tolerances
+                metrics["gap_mm" if keep_gap else "buffer_gap_mm"] = gap * 1000
+                if "max_crossings" in tolerances:
+                    metrics["crossing_count"] = float(_crossing_count(a, b))
             except SurfaceUnavailable as exc:
                 issue(exc)
                 continue
@@ -392,15 +447,22 @@ class SurfaceSampler:
                 direction = pair["penetration"]
                 if direction == "plane":
                     depth = max(0.0, -min(b.normal.dot(pa.points[j] - b.origin) for j in pa.ids))
+                elif direction == "none":
+                    depth = None  # No depth solid declared; gap/crossing only.
                 else:
                     limit = rule["tolerances"]["max_penetration_mm"] / 1000
                     depths, errors = [0.0], []
-                    for subject, solid, needed in (
-                        (pa, pb, direction in ("both", "subject_in_surface")),
-                        (pb, pa, direction in ("both", "surface_in_subject")),
+                    # A declared watertight proxy replaces only the solid a
+                    # side is tested against; probe samples and gap above
+                    # still come from the real geometry. Resolve each proxy
+                    # lazily: an unused direction must not fail the interval.
+                    for subject, fallback, proxy_key, needed in (
+                        (pa, pb, "proxy_surface", direction in ("both", "subject_in_surface")),
+                        (pb, pa, "proxy_subject", direction in ("both", "surface_in_subject")),
                     ):
                         if needed:
                             try:
+                                solid = resolve(proxy_key) if proxy_key in pair else fallback
                                 depths.append(_signed_depth(subject, solid, limit))
                             except SurfaceUnavailable as exc:
                                 errors.append(exc)
@@ -413,7 +475,7 @@ class SurfaceSampler:
                     metrics["penetration_mm"] = depth * 1000
             except SurfaceUnavailable as exc:
                 issue(exc)
-            if "allowed_motion" not in rule:
+            if "allowed_motion" not in rule or not in_declared:
                 continue
             try:
                 self._track(i, rule, pair, a, b, witness, n_world, metrics)

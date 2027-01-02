@@ -45,6 +45,14 @@ missing pinned rig or multiple unnamed candidate rigs blocks verification.
    `min_clearance_mm` and `max_penetration_mm`; either `release` or `flight` can
    also declare both to check clearance. Use `required: false` only for a
    non-gating diagnostic, not to conceal a missing support.
+4. For handovers, add `buffer_ticks: N` to also check
+   `[frame_start-N, frame_end+N]` source frames, clamped to the clip (see
+   *Handover buffers* below); buffer frames are never blanket-excluded.
+   Declare glove-to-sleeve collision with a bidirectional pair
+   (`penetration: "both"`) and `rigid_sleeve: true`. Pairs may also declare
+   `item` and `side`; every finding reports pair, item/side, phase, frame,
+   elapsed time, measured value and tolerance. Missing required geometry or
+   tracks are unverified, never passes.
 
 | Geometry | Declaration and checks |
 | --- | --- |
@@ -78,10 +86,24 @@ Drivers/constraints that already evaluate with the rig do not need new actions.
   `penetration_subject` / `penetration_surface` for broader intrusion probes
   than the intended contact patches. Explicitly choose the necessary
   direction(s) for the calibrated fit; one direction is not containment
-  evidence for the other. Closed, consistently wound material can contain
+  evidence for the other. `penetration: "none"` declares open geometry with
+  no depth solid (straps, sheets): no penetration metric is reported, and
+  gap plus optional crossings are the checks. A tolerance
+  `max_crossings: N` enables an exact triangle-pierce count per sampled frame
+  (`surface_crossing`, threshold `N`); touching is not crossing, bounding-box
+  overlap alone never fails, and plane pairs cannot declare crossings. Use
+  crossings to distinguish a strap passing *through* a carrier from measured
+  penetration depth. Closed, consistently wound material can contain
   genuine cavities; the checker does not cap openings. Open or inconsistent
   signed targets and unresolved inside/depth queries are **unverified**. Supply
   a carefully fitted, closed material proxy when an open sheet is not enough.
+  Pair fields `proxy_subject` / `proxy_surface` (plus `reimport_*` overrides)
+  declare one watertight shell per prop: gap and probe samples remain the real
+  geometry, and only the signed-depth solid target is swapped for the proxy,
+  so non-manifold witness geometry no longer triggers ray-parity noise and the
+  Blender and engine checks agree. The proxy itself is still solid-checked and
+  fails closed when open; its fit to the real prop is part of the pair
+  `calibration` you review.
 - For `allowed_motion.mode: locked` the initial subject material witness is
   tracked; `pivot` tracks its explicit `anchor_vertex` and still checks
   translation. `roll` tracks the changing loaded material witness and integrates
@@ -121,6 +143,55 @@ Drivers/constraints that already evaluate with the rig do not need new actions.
   include actual deform bone groups on bound meshes; a source mask is not a
   bone influence, but a group that has become a genuine FBX skin cluster is.
   Blender/unit render and game/runtime physics are outside this audit.
+
+## Handover buffers, rigid sleeves and finger chains
+
+- `buffer_ticks: N` extends an interval's evaluation window to
+  `[frame_start-N, frame_end+N]`, clamped to the clip range; coverage reports
+  `frame_range`, `declared_frame_range` and `buffer_clamped`. There is no
+  blanket tick exclusion: penetration, crossings and clearance distance gate
+  on buffer frames exactly as declared, so clipping or a strap crossing just
+  before a grip starts or after it ends (empty-hand fist into a magazine or
+  sleeve) fails. Only loaded-role gap, drift and twist stay
+  declared-window checks, because an approaching hand is legitimately distant
+  from its eventual grip and drift anchors at first declared contact.
+  Audit glove↔magazine, glove↔sleeve and rifle↔carrier pairs across the
+  buffered window, at the source tick rate, to catch handover defects before
+  export. The same magazine can legitimately touch in a grip interval while
+  clearing a sling in a `clearance` interval of the same phase — declare both
+  pairs; do not widen one tolerance to cover the other.
+- Bidirectional contact is `penetration: "both"` (samples tested in each
+  direction). `rigid_sleeve: true` on an interval marks a rigid sleeve/pouch
+  collision pair and the loader requires `both`, so sleeve overlaps cannot
+  hide behind a one-directional check. Use `clearance` with
+  `min_clearance_mm: 0` when the sleeve is only a collision boundary, or a
+  loaded role when it supports the item.
+- Finger phalanx limits live in `joint_limits.json`. Declare calibrated hinge
+  joints plus a top-level `finger_chains` entry mapping roles
+  (`mcp`, `pip`, `dip`, `ip` for thumb) to joint names, with optional curve
+  rules: `min_total_flexion_deg` (`finger_hyperstraight`),
+  `min_ratio_to_proximal` with `ratio_activation_deg`
+  (`finger_flexion_ratio_breach`), and `require_distal_non_decreasing` with
+  `monotonic_tolerance_deg` (`finger_flexion_curve_breach`). Curve severity
+  follows `outer_breach_severity`. Calibrate the minima from reviewed poses
+  for that rig and grip; do not copy another character's numbers.
+- Per-tick rotation caps (`max_rotation_per_tick_deg`) may sit on the chain
+  and/or member joints (joint wins). Tick rate resolves joint → chain →
+  `evaluation_rules.finger_tick_rate_hz` → source FPS. `run.py motion`
+  measures each consecutive sampled pair — endpoints included — on elapsed
+  time and the shortest joint-local delta rotation, sign-equivalent
+  quaternions included (`finger_rotation_per_tick_exceeded`, `deg/tick`),
+  independent of `motion_bones`, so unlisted finger bones are still gated.
+  Caps and tick rates are yours to calibrate per rig and action and live in
+  project data only: a clip may override them with
+  `max_finger_rotation_per_tick_deg` (retunes profile-capped joints) or
+  `finger_rotation_limits` (per-joint map). The kit ships no numeric default.
+  Include the finger joints in `requested_joints` (or evaluate all profile
+  joints) and sample at or above the tick rate; sparser sampling averages
+  rotation over the sampled interval. Selecting joints explicitly while
+  omitting a declared chain member rejects the run as
+  `incomplete_finger_check`, and declared caps with no measurable pair report
+  `finger_check_incomplete` — an empty required check never passes.
 
 ## Migration and evidence
 

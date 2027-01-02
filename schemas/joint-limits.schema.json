@@ -208,9 +208,21 @@
         },
         "pose_specific_checks_separate": {
           "type": "object"
+        },
+        "finger_tick_rate_hz": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Default finger tick rate for max_rotation_per_tick_deg caps when a chain or joint does not declare tick_rate_hz. Falls back to the clip source FPS when absent."
         }
       },
       "additionalProperties": true
+    },
+    "finger_chains": {
+      "type": "object",
+      "description": "Optional finger phalanx chains (MCP/PIP/DIP, thumb MCP/IP) grouping calibrated hinge joints for per-frame flexion-curve checks. Per-tick rotation caps are read from the chain and/or member joints.",
+      "additionalProperties": {
+        "$ref": "#/$defs/finger_chain"
+      }
     },
     "bone_index_map": {
       "type": "object",
@@ -371,6 +383,64 @@
       },
       "additionalProperties": true
     },
+    "finger_chain": {
+      "type": "object",
+      "required": [
+        "joints"
+      ],
+      "properties": {
+        "joints": {
+          "type": "object",
+          "minProperties": 2,
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Phalanx role -> joint_limits profile joint name. Roles run proximal to distal in mcp, pip, dip, ip order (thumb: mcp, ip)."
+        },
+        "flexion_axis": {
+          "type": "string",
+          "minLength": 1,
+          "default": "flexion",
+          "description": "Axis on every member joint whose signed value (plus bind_pose_flexion_deg for non-straight neutrals) is the absolute flexion in degrees."
+        },
+        "min_total_flexion_deg": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Minimum summed member flexion. Below this the finger is hyper-straight (finger_hyperstraight). Calibrate per chain from reviewed grip poses; leave unset to disable."
+        },
+        "min_ratio_to_proximal": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Each distal member must reach at least this fraction of its proximal neighbour's flexion once the proximal exceeds ratio_activation_deg."
+        },
+        "ratio_activation_deg": {
+          "type": "number",
+          "minimum": 0,
+          "default": 1.0
+        },
+        "require_distal_non_decreasing": {
+          "type": "boolean",
+          "default": false,
+          "description": "Require distal flexion >= proximal flexion minus monotonic_tolerance_deg along the chain."
+        },
+        "monotonic_tolerance_deg": {
+          "type": "number",
+          "minimum": 0,
+          "default": 0.0
+        },
+        "max_rotation_per_tick_deg": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Cap on joint rotation between consecutive sampled frames, normalized per tick at tick_rate_hz. A member joint declaration overrides this chain value."
+        },
+        "tick_rate_hz": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
     "joint_definition": {
       "type": "object",
       "required": [
@@ -493,6 +563,15 @@
             }
           },
           "additionalProperties": false
+        },
+        "max_rotation_per_tick_deg": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Opt-in temporal cap: joint rotation per tick (see finger_chains.tick_rate_hz, evaluation_rules.finger_tick_rate_hz, then source FPS). Enforced across sampled frames by run.py motion."
+        },
+        "tick_rate_hz": {
+          "type": "number",
+          "exclusiveMinimum": 0
         },
         "max_single_segment_twist_deg": {
           "type": "object",

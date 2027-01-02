@@ -12,7 +12,7 @@ All windows are inclusive in **source frames**. Time is `(frame − 1)/24` secon
 
 | Change | Expected result |
 | --- | --- |
-| As declared | `hold` and `receive` pass: gap, depth, drift and twist approximately zero. `release` is deliberately exempt. `clear` passes: 20 mm clearance from frame `3`. |
+| As declared | `hold` and `receive` pass: gap, depth, drift and twist approximately zero. `hold` carries `buffer_ticks: 1`, so penetration is also gated on frames `2.2…3.2` while its distance checks stay inside `1…2.2`. `release` is deliberately exempt. `clear` passes: 20 mm clearance from frame `3`. |
 | Raise all of `Pad` 35 mm during hold | `surface_gap`: 35 mm vs 2 mm. |
 | Lower only the first pad vertex by 20 mm during hold | Two vertices still touch (`gap_mm` ≈ 0); `surface_penetration`: at least 20 mm vs 1 mm. |
 | Translate `Pad` along X by 10 mm during hold without moving the box | `surface_drift`: 10 mm vs 3 mm despite near-zero gap. |
